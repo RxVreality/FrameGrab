@@ -1,11 +1,26 @@
 # FrameGrab
 
-Plug an HDMI capture card into your Steam Frame and play a Switch 2 (or any console, camera or PC) on a big screen
-in the headset, like Meta's HDMI Link on a Quest.
+Plug an HDMI capture card into your Steam Frame and play a Switch 2 on a big screen in the headset. Same idea as
+Meta's HDMI Link on a Quest. Other consoles, cameras or a PC should work the same way, but I've only tried a Switch 2.
 
-**Status: early.** The SteamVR-overlay version (0.1) has shown a console through a capture card on a real Frame, with
-sound. This version (0.2) is one ordinary window instead; every build is tested on an ARM64 machine in a real X window
-driven by a pretend mouse, but it hasn't been tried in the headset yet.
+**Status: early, and only tested on my own setup.** I play my Switch 2 through it on my own Frame, with sound, smooth
+motion and the settings panel working. Each build is also run automatically on GitHub's ARM machines. But I've only
+tried one capture card, so I can't promise yours will work (see [Capture cards](#capture-cards)).
+
+I'm not a programmer. FrameGrab is largely vibe-coded: an AI (Claude) did most of the coding while I tested each build
+in the headset. It works for me and the code is all here, but nobody experienced has reviewed it.
+
+## What I use
+
+- A Steam Frame.
+- A Warrky USB 3.0 HDMI capture card (MacroSilicon MS2130 chip, USB ID `345f:2130`).
+- My Switch 2 in a cheap portable Switch 2 dock from Amazon, not Nintendo's own dock.
+- To power the dock, a 45 W USB-C charger at home, or my EcoFlow 20,000 mAh power bank (it can put out 45 W) when
+  I'm away from a wall socket.
+
+It goes: Switch 2 into the dock, the dock's HDMI out into the capture card, and the card's USB cable into the Frame's
+USB-C port. The dock needs proper USB-C power to send a picture at all; mine is happy on 45 W, and a small phone
+charger may not be enough.
 
 ## How it works
 
@@ -26,11 +41,11 @@ moving it, distance and curvature.
 - **Smooth 60 fps:** the installer asks SteamVR to run FrameGrab at 120 Hz with motion smoothing off, so a 60 fps
   console shows every frame exactly twice.
 
-Tried on a Steam Frame with a Warrky USB 3.0 card (MS2130 chip, `345f:2130`): over the Frame's USB 2 port it sends
-MJPEG at up to 1360x768 at 60 fps or 1920x1080 at 50, with sound.
+With my Warrky card, over the Frame's USB 2 port, the picture arrives as MJPEG at up to 1360x768 at 60 fps or
+1920x1080 at 50, with sound.
 
 - The Frame's USB-C port is USB 2.0, so 1080p arrives as MJPEG, which FrameGrab decodes with libjpeg-turbo.
-  Cards that can only send raw video at 1080p (USB 3 cards such as most Elgato models) will fall back to smaller sizes.
+  Cards that can only send raw video at 1080p should fall back to smaller sizes (I haven't tried one).
 - Sound: the Frame's kernel already has USB audio, so the card's sound is a normal input; FrameGrab plays it in the
   headset with a short buffer and stops when it closes.
 - Sharpen (Off, Light, Medium, Strong; Medium to start): a small GPU pass on every frame that makes edges crisper
@@ -69,6 +84,29 @@ presents once a refresh, every picture shown (FIFO), rather than the newest pict
   a sliding camera, a flying object and a racing road are 8 to 17 dB closer to what a game at twice the rate would show
   than repeating frames is. The timing (`src/pacing.cpp`) is checked in `tests/test_core.cpp`.
 
+## Capture cards
+
+| Card | Chip and USB ID | What I saw |
+| --- | --- | --- |
+| Warrky USB 3.0 HDMI capture card | MacroSilicon MS2130, `345f:2130` | Works for me: 1360x768 at 60 fps or 1920x1080 at 50, with sound |
+
+That's the only card I've tried. FrameGrab speaks the standard USB Video Class (the way webcams talk), so in theory
+any card that works on a PC without installing a driver should at least be found. The ones most likely to work well
+can send MJPEG at 1080p, because the Frame's USB 2 port is too slow for raw 1080p video. Cards that only send raw video
+should fall back to smaller sizes, and I expect cards that need their own Windows driver won't work at all.
+
+**If you try a different card, I'd really like to hear how it went, working or not.** Open an issue with the
+[capture card report](https://github.com/RxVreality/FrameGrab/issues/new?template=capture-card.yml) form. The most useful thing you can paste is what
+this prints, run in Desktop Mode's Konsole with the card plugged in and a console on:
+
+```sh
+~/.local/share/FrameGrab/app/framegrab --probe
+```
+
+It lists every picture size the card offers, streams for five seconds and counts the frames. If a card doesn't work,
+that output is what I need to add support for it. Reports about other docks, consoles, cables and power banks are
+welcome too, and so are pull requests.
+
 ## Work in progress
 
 - **3D depth from any HDMI picture** (experimental, only with Smooth motion off): work in progress, paused. It guesses
@@ -88,6 +126,12 @@ Frame nothing else is needed: SteamOS already lets you use USB devices. (Elsewhe
 for USB video devices and asks SteamOS updates to keep it.)
 
 Check a card without the window: `~/.local/share/FrameGrab/app/framegrab --probe --png /tmp/card.png`
+
+To remove it (your settings stay unless you add `--purge`):
+
+```sh
+sh ~/.local/share/FrameGrab/app/uninstall.sh
+```
 
 ## Building
 

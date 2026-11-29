@@ -1,0 +1,63 @@
+name: Capture card report
+description: Tell me how FrameGrab went with your capture card, working or not.
+title: "Card report: "
+labels: ["capture card"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying FrameGrab. I've only tested one card (a Warrky with an MS2130 chip), so every report helps,
+        including "it just works".
+  - type: input
+    id: card
+    attributes:
+      label: Capture card
+      description: Brand and model, and a link to where you bought it if you have one.
+      placeholder: "Example: Warrky USB 3.0 HDMI capture card"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - Works, picture and sound
+        - Works, picture but no sound
+        - Picture is wrong (squashed, wrong colours, stutters, black)
+        - Card is found but no picture
+        - Card isn't found at all
+        - Something else (say below)
+    validations:
+      required: true
+  - type: textarea
+    id: probe
+    attributes:
+      label: Probe output
+      description: |
+        In Desktop Mode, open Konsole, plug the card in with a console or PC sending a picture to it, and run:
+        `~/.local/share/FrameGrab/app/framegrab --probe`
+        Paste everything it prints.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: What's plugged into the card
+      description: Console or PC, and any dock or adapter in between.
+      placeholder: "Example: Switch 2 in a portable dock, 45 W charger"
+  - type: input
+    id: hookup
+    attributes:
+      label: How the card connects to the Frame
+      description: Straight into the Frame's USB-C port, through an adapter, or through a hub.
+  - type: input
+    id: version
+    attributes:
+      label: FrameGrab version
+      description: The first line of the probe output says it.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: What you saw in the headset, which Picture setting you used, photos or screenshots.
