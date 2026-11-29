@@ -9,6 +9,7 @@ name: Build
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -37,14 +38,18 @@ jobs:
         run: sh build.sh
 
       - name: Pack
-        run: sh packaging/linux/make-release.sh 0.0.0-${GITHUB_SHA::7}
+        # A v1.2.3 tag packs as 1.2.3; anything else as 0.0.0-<commit>.
+        run: |
+          VERSION=0.0.0-${GITHUB_SHA::7}
+          if [ "$GITHUB_REF_TYPE" = tag ]; then VERSION=${GITHUB_REF_NAME#v}; fi
+          sh packaging/linux/make-release.sh "$VERSION"
         shell: bash
 
       - name: Install it, and drive its window with a pretend mouse
         run: sh tests/test_frame_run.sh build/release-frame/FrameGrab-*-linux-arm64.tar.gz build/frame-run
 
       - name: Hand over the download and the pictures (draft release ci-latest)
-        if: always() && github.event_name != 'pull_request'
+        if: always() && github.event_name != 'pull_request' && github.ref_type != 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -63,3 +68,13 @@ jobs:
           gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Build of $GITHUB_REF_NAME (${GITHUB_SHA::7})" \
             --notes "Built from $GITHUB_SHA by the Build workflow. A draft that's never published: it's how the build hands its files over." \
             build/out/*
+
+      - name: Draft the release (v* tags only; nothing is public until someone publishes the draft)
+        if: success() && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "FrameGrab ${GITHUB_REF_NAME#v}" \
+            --notes-file .github/release-notes.md \
+            build/release-frame/*.tar.gz build/release-frame/*.sha256

@@ -3,6 +3,11 @@
 Plug an HDMI capture card into your Steam Frame and play a Switch 2 on a big screen in the headset. Same idea as
 Meta's HDMI Link on a Quest. Other consoles, cameras or a PC should work the same way, but I've only tried a Switch 2.
 
+![Mario Kart World on a Switch 2, through a capture card, on FrameGrab's curved screen in the Steam Frame](docs/demo.gif)
+
+*Recorded in my Frame with Smooth motion on, played back at 50 fps (a GIF can't go faster than that; in the headset
+it's 120).*
+
 **Status: early, and only tested on my own setup.** I play my Switch 2 through it on my own Frame, with sound, smooth
 motion and the settings panel working. Each build is also run automatically on GitHub's ARM machines. But I've only
 tried one capture card, so I can't promise yours will work (see [Capture cards](#capture-cards)).
@@ -113,14 +118,24 @@ welcome too, and so are pull requests.
   how far away each part of a flat game picture is and shows each eye a slightly different view, like looking through
   a window. A test version runs on the Frame, but the picture still warps a little, so it isn't part of FrameGrab yet.
 
-## Install (on the Frame, in Desktop Mode's Konsole, with Steam running)
+## Install
+
+It runs natively on the Frame, no PC needed.
+
+1. On the Frame, switch to Desktop Mode and open Konsole.
+2. Download `FrameGrab-<version>-linux-arm64.tar.gz` from the [latest release](https://github.com/RxVreality/FrameGrab/releases/latest)
+   into your Downloads folder.
+3. With Steam still running, paste these into Konsole:
 
 ```sh
+cd ~/Downloads
 tar xzf FrameGrab-*-linux-arm64.tar.gz
 sh FrameGrab/install.sh
 ```
 
-It adds **FrameGrab** to your Steam library (through Steam's own debugging port, `steam-shortcut.py`), with its icon
+4. Switch back to Gaming Mode and start **FrameGrab** from your Steam library.
+
+The installer adds **FrameGrab** to your Steam library (through Steam's own debugging port, `steam-shortcut.py`), with its icon
 and library pictures: a hand lifting a screen by its top edge (`packaging/art`, drawn by `make_art.py`). On a Steam
 Frame nothing else is needed: SteamOS already lets you use USB devices. (Elsewhere, `allow-usb.sh` adds one udev rule
 for USB video devices and asks SteamOS updates to keep it.)
