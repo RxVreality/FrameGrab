@@ -12,7 +12,8 @@ driven by a pretend mouse, but it hasn't been tried in the headset yet.
 SteamOS on the Frame has no driver for USB video devices
 ([ValveSoftware/SteamOS#2859](https://github.com/ValveSoftware/SteamOS/issues/2859)), so FrameGrab talks to the
 capture card over USB itself, with its own small UVC driver (`src/capture_usb.cpp`). If the kernel driver is there
-(Valve turns it on, or you built it yourself), FrameGrab uses that instead (`src/capture_v4l2.cpp`).
+(Valve turns it on, or you built it with [shadowcast-on-frame](https://github.com/SaberMage/shadowcast-on-frame)),
+FrameGrab uses that instead (`src/capture_v4l2.cpp`).
 
 FrameGrab is one window (SDL2 and Vulkan) that shows the card's picture at 16:9. Start it from the Steam library and
 the Frame puts it on its own virtual screen, like any game, so the Frame's own controls do the rest: theater mode,
@@ -86,5 +87,15 @@ Check a card without the window: `~/.local/share/FrameGrab/app/framegrab --probe
 On ARM64 Linux with `glslangValidator` (package `glslang-tools`): `sh build.sh` (builds libusb and libjpeg-turbo
 first, then the shaders, the program and its tests). GitHub's
 `ubuntu-22.04-arm` machines do this on every push; see `.github/workflows/build.yml`.
+
+## Thanks
+
+- **SaberMage**, for [shadowcast-on-frame](https://github.com/SaberMage/shadowcast-on-frame): the first project we
+  found that got a capture card (a Genki ShadowCast) working on a Steam Frame. It builds Linux's own UVC driver for
+  the Frame's kernel and showed this could be done, which is where FrameGrab started.
+- **Clause56**, for [SteamFrame-ThermalCam](https://github.com/Clause56/SteamFrame-ThermalCam), which reads a USB
+  camera on the Frame with no kernel driver at all, the same road FrameGrab's own USB code takes.
+
+Neither project's code is in FrameGrab; it was written from the USB Video Class spec.
 
 MIT licensed. See THIRD_PARTY_NOTICES.md for what's inside.
