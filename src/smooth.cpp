@@ -24,6 +24,8 @@ constexpr double kMargin = 0.002;
 // ---------------------------------------------------------------- Smoother
 
 void Smoother::restart() {
+  timed_ = 0;
+  slowSum_ = 0;
   sourcePeriod_ = 0;
   lastHeld_ = -1;
   delayReset_ = true;
@@ -33,6 +35,13 @@ bool Smoother::feed(const gpu::Device& dev, const uint8_t* rgba, uint32_t w, uin
                     std::string* err) {
   double period = fps > 1 ? 1.0 / fps : 1 / 60.0;
   if (!motion_.ready() || motion_.width() != w || motion_.height() != h) {
+    // A CPU pretending to be a GPU takes seconds a frame: it could never keep up, so say so rather than freeze.
+    VkPhysicalDeviceProperties pp;
+    vkGetPhysicalDeviceProperties(dev.physical, &pp);
+    if (pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+      if (err) *err = std::string("it needs a real GPU, and this one is software (") + pp.deviceName + ")";
+      return false;
+    }
     if (!motion_.init(dev, w, h, err)) return false;
     app::logf("smooth motion: ready for %ux%u on the GPU", w, h);
     sourcePeriod_ = 0;
@@ -60,6 +69,12 @@ bool Smoother::feed(const gpu::Device& dev, const uint8_t* rgba, uint32_t w, uin
     return true;
   }
   pushFails_ = 0;
+  // A GPU too slow to find a frame's motion well inside a frame can't keep up either.
+  if (++timed_ <= 10) slowSum_ += pr.gpuMs;
+  if (timed_ == 10 && slowSum_ / 10 > 1000.0 * period * 0.6) {
+    if (err) *err = "this GPU is too slow for it (" + std::to_string(int(slowSum_ / 10)) + " ms a frame)";
+    return false;
+  }
   double t = clock_.add(arrived);
   ++inFrames_;
   searchSum_ += pr.gpuMs;

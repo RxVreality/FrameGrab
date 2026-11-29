@@ -76,6 +76,8 @@ class Smoother {
   bool delayReset_ = true;
   int lastHeld_ = -1;  // the slot shown whole last time, so a still picture isn't drawn again and again
   int pushFails_ = 0;
+  int timed_ = 0;        // frames timed so far, to see the GPU keeps up
+  double slowSum_ = 0;
   int inFrames_ = 0, newFrames_ = 0, outFrames_ = 0;
   double searchSum_ = 0, drawSum_ = 0, behindSum_ = 0;
   uint64_t held_ = 0, cuts_ = 0;

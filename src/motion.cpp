@@ -298,10 +298,17 @@ struct Motion::Impl {
       if (err) *err = "vkQueueSubmit failed";
       return false;
     }
-    VkResult r = vkWaitForFences(d.device, 1, &fence, VK_TRUE, 2000000000ull);
+    VkResult r = vkWaitForFences(d.device, 1, &fence, VK_TRUE, 60000000000ull);
+    if (r == VK_TIMEOUT) {
+      // Never leave work running on what the next call will reuse (its commands, descriptors, images): wait it out.
+      vkQueueWaitIdle(d.queue);
+      vkResetFences(d.device, 1, &fence);
+      if (err) *err = "the GPU took over a minute";
+      return false;
+    }
     vkResetFences(d.device, 1, &fence);
     if (r != VK_SUCCESS) {
-      if (err) *err = "the GPU took over 2 s";
+      if (err) *err = "the GPU stopped (" + std::to_string(int(r)) + ")";
       return false;
     }
     lastSteps.clear();
@@ -711,7 +718,7 @@ bool Motion::readback(VkImage img, uint8_t* rgba, std::string* err) {
 
 // ---------------------------------------------------------------- a device of its own, for tests
 
-bool makeHeadless(Device* d, std::string* name, std::string* err) {
+bool makeHeadless(Device* d, std::string* name, std::string* err, bool* software) {
   auto fail = [&](const std::string& e) {
     if (err) *err = e;
     destroyHeadless(*d);
@@ -741,6 +748,7 @@ bool makeHeadless(Device* d, std::string* name, std::string* err) {
   VkPhysicalDeviceProperties pp;
   vkGetPhysicalDeviceProperties(d->physical, &pp);
   if (name) *name = pp.deviceName;
+  if (software) *software = pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
   uint32_t qc = 0;
   vkGetPhysicalDeviceQueueFamilyProperties(d->physical, &qc, nullptr);
   std::vector<VkQueueFamilyProperties> q(qc);

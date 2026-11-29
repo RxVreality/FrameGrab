@@ -429,7 +429,8 @@ int main(int argc, char** argv) {
   }
   gpu::Device dev;
   std::string name, err;
-  if (!gpu::makeHeadless(&dev, &name, &err)) {
+  bool software = false;
+  if (!gpu::makeHeadless(&dev, &name, &err, &software)) {
     printf("FAIL no Vulkan device: %s\n", err.c_str());
     return 1;
   }
@@ -487,6 +488,11 @@ int main(int argc, char** argv) {
                       hud(f, tau, true);
                     },
                     8, {640, 600}, {1490, 40, 380, 80}, 3, 1.5, 1});
+  // A software GPU (the build machine) takes seconds a frame: the same checks on fewer frames.
+  if (software) {
+    printf("(a software GPU: fewer frames per scene, and no timing worth reading)\n");
+    for (auto& s : scenes) s.frames = 4;
+  }
   for (auto& s : scenes) runScene(m, s, dir);
 
   // Nothing moving: the in-between must be the frame itself, exactly.
@@ -634,7 +640,7 @@ int main(int argc, char** argv) {
   }
 
   // A film for a person: the kart scene at 120 pictures a second, without and with smooth motion, side by side.
-  if (!film.empty()) {
+  if (!film.empty() && !software) {
     printf("--- film into %s\n", film.c_str());
     Run r(m);
     const Scene& kart = scenes[2];

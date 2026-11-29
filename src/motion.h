@@ -18,7 +18,8 @@
 namespace gpu {
 
 // A device of its own, for tests: the first real GPU, else a software one.
-bool makeHeadless(Device* d, std::string* name, std::string* err);
+// software: it's a CPU pretending to be a GPU (the build machine), far too slow to time anything on.
+bool makeHeadless(Device* d, std::string* name, std::string* err, bool* software = nullptr);
 void destroyHeadless(Device& d);
 
 class Motion {
