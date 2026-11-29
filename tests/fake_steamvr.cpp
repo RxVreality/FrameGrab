@@ -4,7 +4,8 @@
 //
 // Scenario "screen" (FAKE_STEAMVR_SCENARIO): wait for the screen to be placed, look at the message it shows with no
 // capture card, open the dashboard, press the source button to get the test picture, count the frames that reach the
-// screen for three seconds, press Bigger, Lights and Curved and check what the program tells SteamVR, then quit.
+// screen for three seconds, press Sharpen (Medium -> Strong -> Off) and check the picture's edges really were sharper
+// before, press Bigger, Lights and Curved and check what the program tells SteamVR, then quit.
 // Results go to FAKE_STEAMVR_LOG; pictures of the textures it really sent go to FAKE_STEAMVR_SHOTS.
 //
 // The interfaces are C++ classes with hundreds of methods and only a few matter, so each is a vtable where every slot
@@ -73,6 +74,7 @@ struct World {
   std::string wantShot;  // overlay key whose next texture gets saved under shotName
   std::string shotName;
   std::string addedManifest, removedManifest;
+  std::map<std::string, double> edges;  // saved test-picture shots: how strong their edges are (see saveTexture)
 } g;
 
 std::thread g_scenario;
@@ -289,6 +291,18 @@ void saveTexture(const vr::VRVulkanTextureData_t& t, const std::string& name) {
     const uint8_t* red = src + (size_t(320) * 1920 + 1373) * 4;
     check(std::abs(grey[0] - 191) < 6 && std::abs(red[0] - 191) < 6 && red[1] < 8,
           "the test picture reached SteamVR the right way up (grey bar left, red bar right)", grey[0]);
+    // How strong the edges are where the bars and the ramp meet the background (nothing moves there): the average
+    // step between one row and the next. Sharpening makes it bigger.
+    double sum = 0;
+    long n = 0;
+    for (uint32_t y = 590; y < 730; ++y)
+      for (uint32_t x = 260; x < 1660; ++x, ++n) {
+        const uint8_t* p = src + (size_t(y) * 1920 + x) * 4;
+        const uint8_t* q = p + 1920 * 4;
+        sum += std::abs((p[0] + p[1] + p[2]) - (q[0] + q[1] + q[2])) / 3.0;
+      }
+    std::lock_guard<std::mutex> lock(g.m);
+    g.edges[name] = sum / n;
   }
   cairo_surface_destroy(s);
   say("saved %s: %ux%u", name.c_str(), t.m_nWidth, t.m_nHeight);
@@ -400,10 +414,10 @@ void click(double x, double y) {
   }
 }
 
-// Middles of the panel's buttons (src/panel.cpp lays them out on a 1200 x 760 panel).
+// Middles of the panel's buttons (src/panel.cpp lays them out on a 1200 x 760 panel). Rows 1 and 2 have five each:
+// Recenter, Smaller, Bigger, Closer, Farther; Curved, Lights, Sharpen, Lower, Higher.
 constexpr double kRow1 = 316 + 55, kRow2 = 446 + 55, kRow3 = 576 + 55;
 double col5(int i) { return 40 + i * ((1120 - 80) / 5.0 + 20) + (1120 - 80) / 10.0; }
-double col4(int i) { return 40 + i * ((1120 - 60) / 4.0 + 20) + (1120 - 60) / 8.0; }
 
 void scenarioScreen() {
   bool placed = waitFor(8000, [] {
@@ -469,7 +483,21 @@ void scenarioScreen() {
   }
   check(std::fabs(width1 - width0 / 0.85f) < 0.01f, "Bigger makes the screen wider", width1);
 
-  click(col4(1), kRow2);  // Lights
+  // Sharpen starts at Medium. Two presses: Strong, then Off. The same spots of the test picture, sharpened and not.
+  click(col5(2), kRow2);
+  wait(300);
+  click(col5(2), kRow2);
+  wait(500);
+  shoot("framegrab.screen", "screen-test-picture-sharpen-off");
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    double sharp = g.edges.count("screen-test-picture") ? g.edges["screen-test-picture"] : 0;
+    double plain = g.edges.count("screen-test-picture-sharpen-off") ? g.edges["screen-test-picture-sharpen-off"] : 0;
+    check(sharp > 0 && plain > 0 && sharp > plain * 1.03,
+          "Medium sharpening (the default) gives the picture's edges more contrast than Off", plain > 0 ? sharp / plain : 0);
+  }
+
+  click(col5(1), kRow2);  // Lights
   wait(300);
   {
     std::lock_guard<std::mutex> lock(g.m);
@@ -478,14 +506,14 @@ void scenarioScreen() {
     check(r && std::fabs(r->curvature - 1.0f) < 1e-4f && r->width > 40, "with a closed cylinder all round",
           r ? r->width : -1);
   }
-  click(col4(1), kRow2);  // Lights again: off
+  click(col5(1), kRow2);  // Lights again: off
   wait(300);
   {
     std::lock_guard<std::mutex> lock(g.m);
     Overlay* r = byKey("framegrab.room");
     check(r && r->shown && std::fabs(r->alpha - 1.0f) < 0.01f, "again turns the lights off", r ? r->alpha : -1);
   }
-  click(col4(0), kRow2);  // Curved -> Flat
+  click(col5(0), kRow2);  // Curved -> Flat
   wait(300);
   {
     std::lock_guard<std::mutex> lock(g.m);

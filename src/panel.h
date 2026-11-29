@@ -46,6 +46,7 @@ struct PanelState {
   std::string hint;          // a second line of advice
   std::string sourceLabel;   // the card or "Test picture"
   bool screenShown = true;
+  bool canSharpen = true;    // the GPU can do the sharpening
 };
 
 class Panel {

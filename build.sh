@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 # The program's own source stays plain ASCII (use \u escapes): a Windows editor once turned its dots into mojibake.
-if LC_ALL=C grep -nP '[^\x00-\x7F]' src/*; then
+if LC_ALL=C grep -rnP '[^\x00-\x7F]' src/; then
   echo "src/ has non-ASCII text (above). Use \u escapes." >&2
   exit 1
 fi
@@ -16,3 +16,4 @@ cmake --build build
 dist/test_core
 mkdir -p build/pictures
 dist/test_pictures build/pictures
+dist/test_sharpen build/pictures

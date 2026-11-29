@@ -1,0 +1,5 @@
+#version 450
+// The sharpening that reads an RGBA8 storage image (for the smooth-motion path). The maths is in sharpen.glsl.
+#extension GL_GOOGLE_include_directive : require
+#define FROM_IMAGE 1
+#include "sharpen.glsl"

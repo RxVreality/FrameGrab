@@ -33,14 +33,35 @@ link_directories(third_party/openvr/bin/linuxarm64)
 set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
 set(CMAKE_INSTALL_RPATH "/opt/steamvr/bin/linuxarm64:\$ORIGIN")
 
+# GPU compute shaders: src/shaders/<stem>.comp becomes build/shaders/<stem>.h, holding const uint32_t <stem>_spv[].
+# glslangValidator comes from the glslang-tools package. Shared code lives in src/shaders/*.glsl (#include).
+find_program(GLSLANG glslangValidator REQUIRED)
+file(GLOB SHADER_INCLUDES ${CMAKE_SOURCE_DIR}/src/shaders/*.glsl)
+function(add_shader stem)
+  set(out ${CMAKE_BINARY_DIR}/shaders/${stem}.h)
+  add_custom_command(OUTPUT ${out}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
+    COMMAND ${GLSLANG} -V --target-env vulkan1.1 ${ARGN} --vn ${stem}_spv -o ${out}
+            ${CMAKE_SOURCE_DIR}/src/shaders/${stem}.comp
+    DEPENDS ${CMAKE_SOURCE_DIR}/src/shaders/${stem}.comp ${SHADER_INCLUDES}
+    VERBATIM)
+  set_property(GLOBAL APPEND PROPERTY FRAMEGRAB_SHADERS ${out})
+endfunction()
+add_shader(sharpen_buf)
+add_shader(sharpen_img)
+get_property(SHADER_HEADERS GLOBAL PROPERTY FRAMEGRAB_SHADERS)
+add_custom_target(shaders DEPENDS ${SHADER_HEADERS})
+include_directories(${CMAKE_BINARY_DIR})
+
 set(CORE_SRC src/app.cpp src/capture.cpp src/capture_usb.cpp src/capture_v4l2.cpp src/capture_test.cpp src/convert.cpp
-             src/uvc.cpp src/font.cpp src/settings.cpp src/panel.cpp)
+             src/uvc.cpp src/font.cpp src/settings.cpp src/panel.cpp src/sharpen.cpp)
 add_library(core STATIC ${CORE_SRC})
 target_link_libraries(core PUBLIC ${DEPS}/lib/libturbojpeg.a ${DEPS}/lib/libusb-1.0.a ${CAIRO_LIBRARIES}
                       ${FREETYPE_LIBRARIES} Threads::Threads)
 
-add_executable(framegrab src/main.cpp src/vkupload.cpp src/audio.cpp)
+add_executable(framegrab src/main.cpp src/vkupload.cpp src/vksharpen.cpp src/audio.cpp)
 target_link_libraries(framegrab PRIVATE core openvr_api ${VULKAN_LIBRARIES} ${CMAKE_DL_LIBS})
+add_dependencies(framegrab shaders)
 add_custom_command(TARGET framegrab POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/third_party/fonts/Barlow ${CMAKE_SOURCE_DIR}/dist/fonts
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/third_party/openvr/bin/linuxarm64/libopenvr_api.so ${CMAKE_SOURCE_DIR}/dist/
@@ -55,6 +76,12 @@ add_dependencies(test_core framegrab)  # fonts in dist/
 add_executable(test_pictures tests/test_pictures.cpp)
 target_link_libraries(test_pictures PRIVATE core)
 add_dependencies(test_pictures framegrab)
+
+# The GPU sharpening on whatever Vulkan device is there (lavapipe on the build machine, the Adreno on a Frame): checks
+# it against the CPU's answer and times it. Runs on a Frame over SSH as it is (it's in frame-test-kit.tar.gz).
+add_executable(test_sharpen tests/test_sharpen.cpp src/vksharpen.cpp)
+target_link_libraries(test_sharpen PRIVATE core ${VULKAN_LIBRARIES})
+add_dependencies(test_sharpen framegrab shaders)
 
 # A stand-in for SteamVR, so the real program can run on a machine with no headset. See tests/test_frame_run.sh.
 add_library(fake_vrclient SHARED tests/fake_steamvr.cpp)

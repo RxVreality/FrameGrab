@@ -6,6 +6,7 @@
 
 #include "app.h"
 #include "font.h"
+#include "sharpen.h"
 
 namespace ui {
 
@@ -145,16 +146,18 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
   snprintf(size, sizeof size, "%.0f\u00b0 wide", screen::degreesWide(s));
   snprintf(dist, sizeof dist, "%.1f m away", s.distance);
   double y1 = 316, y2 = 446, y3 = 576, bh = 110, gap = 20, x0 = 40, full = kW - 80.0;
-  double w5 = (full - 4 * gap) / 5, w4 = (full - 3 * gap) / 4;
+  double w5 = (full - 4 * gap) / 5;
   buttons_.push_back({"recenter", "Recenter", x0, y1, w5, bh});
   buttons_.push_back({"smaller", "Smaller", x0 + (w5 + gap), y1, w5, bh});
   buttons_.push_back({"bigger", "Bigger", x0 + 2 * (w5 + gap), y1, w5, bh});
   buttons_.push_back({"closer", "Closer", x0 + 3 * (w5 + gap), y1, w5, bh});
   buttons_.push_back({"farther", "Farther", x0 + 4 * (w5 + gap), y1, w5, bh});
-  buttons_.push_back({"curve", s.curved ? "Curved" : "Flat", x0, y2, w4, bh, s.curved});
-  buttons_.push_back({"lights", lights[s.lights], x0 + (w4 + gap), y2, w4, bh, s.lights > 0});
-  buttons_.push_back({"lower", "Lower", x0 + 2 * (w4 + gap), y2, w4, bh});
-  buttons_.push_back({"higher", "Higher", x0 + 3 * (w4 + gap), y2, w4, bh});
+  buttons_.push_back({"curve", s.curved ? "Curved" : "Flat", x0, y2, w5, bh, s.curved});
+  buttons_.push_back({"lights", lights[s.lights], x0 + (w5 + gap), y2, w5, bh, s.lights > 0});
+  buttons_.push_back({"sharpen", st.canSharpen ? fx::sharpenName(s.sharpen) : "Unavailable", x0 + 2 * (w5 + gap), y2,
+                      w5, bh, st.canSharpen && s.sharpen > 0});
+  buttons_.push_back({"lower", "Lower", x0 + 3 * (w5 + gap), y2, w5, bh});
+  buttons_.push_back({"higher", "Higher", x0 + 4 * (w5 + gap), y2, w5, bh});
   double wSrc = full * 0.5 - gap / 2, wSm = (full - wSrc - 2 * gap) / 2;
   buttons_.push_back({"source", st.sourceLabel, x0, y3, wSrc, bh});
   buttons_.push_back({"screen", st.screenShown ? "Hide screen" : "Show screen", x0 + wSrc + gap, y3, wSm, bh,
@@ -179,6 +182,12 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
       text(c, "Picture from (press for next)", b.x + 28, b.y + 40, 22, false);
       rgb(c, down ? kBg : kText);
       text(c, b.label, b.x + 28, b.y + 82, 32, true, -1, b.w - 56);
+    } else if (b.id == "sharpen") {
+      // Two lines, like the source button: what it is, then how much.
+      rgb(c, down ? kBg : kDim);
+      text(c, "Sharpen", b.x + b.w / 2, b.y + 40, 22, false, 0);
+      rgb(c, down ? kBg : kText);
+      text(c, b.label, b.x + b.w / 2, b.y + 82, 32, true, 0, b.w - 24);
     } else {
       text(c, b.label, b.x + b.w / 2, ty, 32, true, 0, b.w - 24);
     }

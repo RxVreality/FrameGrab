@@ -20,6 +20,13 @@ showing, with its controls in the SteamVR dashboard (size, distance, height, cur
   Cards that can only send raw video at 1080p (USB 3 cards such as most Elgato models) will fall back to smaller sizes.
 - Sound: the Frame's kernel already has USB audio, so the card's sound shows up as a normal input. Playing it
   through the headset isn't built yet.
+- Sharpen (Off, Light, Medium, Strong; Medium to start): a small GPU pass on every frame that makes edges crisper
+  without bright or dark halos. It's AMD's RCAS, the sharpener from FSR 1 that the Steam Deck also uses
+  (`src/shaders/sharpen.glsl`). `tests/test_sharpen.cpp` checks it against a CPU copy and times it on whatever GPU
+  it runs on, a Frame's included.
+- Why not upscale to 4K: the Frame shows about 20-25 pixels per degree, and a 1080p picture on the default
+  62-degree screen already has about 31. A 4K picture would mostly be thrown away by the headset, for four times
+  the memory and GPU work. Upscaling would only start to help on a screen wider than about 85 degrees.
 
 ## Install (on the Frame, in Desktop Mode's Konsole)
 
@@ -36,7 +43,8 @@ Check a card without SteamVR: `~/.local/share/FrameGrab/app/framegrab --probe --
 
 ## Building
 
-On ARM64 Linux: `sh build.sh` (builds libusb and libjpeg-turbo first, then the program and its tests). GitHub's
+On ARM64 Linux with `glslangValidator` (package `glslang-tools`): `sh build.sh` (builds libusb and libjpeg-turbo
+first, then the shaders, the program and its tests). GitHub's
 `ubuntu-22.04-arm` machines do this on every push; see `.github/workflows/build.yml`.
 
 MIT licensed. See THIRD_PARTY_NOTICES.md for what's inside.

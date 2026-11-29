@@ -1,8 +1,9 @@
 # Every push is built and tested on a real ARM64 machine, the Steam Frame's kind of CPU. Ubuntu 22.04 for its older C
 # library, so the result runs on anything newer.
 #
-# The download and the test pictures go on a draft release called ci-latest, replaced every run. Drafts are never
-# public, and release files don't use the account's Actions artifact storage (which is full).
+# The download and the test pictures go on a draft release called ci-latest (ci-<branch> for other branches), replaced
+# every run. Drafts are never public, and release files don't use the account's Actions artifact storage (which is
+# full).
 name: Build
 
 on:
@@ -24,7 +25,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config g++ file curl bzip2 \
-            libcairo2-dev libfreetype-dev libvulkan-dev mesa-vulkan-drivers libpulse-dev
+            libcairo2-dev libfreetype-dev libvulkan-dev mesa-vulkan-drivers libpulse-dev glslang-tools
 
       - uses: actions/cache@v4
         with:
@@ -52,9 +53,12 @@ jobs:
           tar czf build/out/pictures.tar.gz -C build pictures frame-run 2>/dev/null || true
           # Everything needed to run tests/test_frame_run.sh on a real headset, in /tmp, against the simulated SteamVR.
           tar czf build/out/frame-test-kit.tar.gz dist tests/test_frame_run.sh
-          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name == "ci-latest") | .id'); do
+          # main is ci-latest. A branch started by hand (workflow_dispatch) gets its own, so it can't replace main's.
+          TAG=ci-latest
+          if [ "$GITHUB_REF_NAME" != main ]; then TAG="ci-$(printf %s "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"; fi
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id"); do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done
-          gh release create ci-latest --draft --target "$GITHUB_SHA" --title "Latest build (${GITHUB_SHA::7})" \
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "Build of $GITHUB_REF_NAME (${GITHUB_SHA::7})" \
             --notes "Built from $GITHUB_SHA by the Build workflow. A draft that's never published: it's how the build hands its files over." \
             build/out/*

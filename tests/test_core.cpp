@@ -1,6 +1,6 @@
 // Offline checks of everything that doesn't need SteamVR or a capture card: colour conversion (raw and MJPEG), the
 // frame handoff, picking a mode, reading UVC descriptors, putting UVC payloads back together, the screen maths and
-// the settings file. Prints how long conversion takes on this CPU.
+// the settings file, and the CPU copy of the sharpening. Prints how long conversion takes on this CPU.
 #include <turbojpeg.h>
 
 #include <chrono>
@@ -11,10 +11,12 @@
 #include <cstring>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 #include "capture.h"
 #include "convert.h"
 #include "screen.h"
+#include "sharpen.h"
 #include "uvc.h"
 
 using namespace cap;
@@ -407,19 +409,104 @@ void testScreen() {
 
   std::string path = "/tmp/framegrab-test-settings.txt";
   screen::Settings a;
-  a.distance = 3.1f, a.width = 4.5f, a.curved = false, a.lights = 2, a.device = "ShadowCast 3", a.testPicture = true;
+  a.distance = 3.1f, a.width = 4.5f, a.curved = false, a.lights = 2, a.sharpen = 3, a.device = "ShadowCast 3",
+  a.testPicture = true;
   check(a.save(path), "settings save");
   screen::Settings b;
   check(b.load(path) && std::fabs(b.distance - 3.1f) < 1e-4 && std::fabs(b.width - 4.5f) < 1e-4 && !b.curved &&
-            b.lights == 2 && b.device == "ShadowCast 3" && b.testPicture,
+            b.lights == 2 && b.sharpen == 3 && b.device == "ShadowCast 3" && b.testPicture,
         "and load back the same");
   FILE* f = fopen(path.c_str(), "w");
-  fputs("distance = 900\nwidth = -3\nlights = 7\nnonsense\n", f);
+  fputs("distance = 900\nwidth = -3\nlights = 7\nsharpen = banana\nnonsense\n", f);
   fclose(f);
   screen::Settings z;
   z.load(path);
-  check(z.distance <= 8 && z.width >= 0.4f && z.lights == 0, "silly values in the file are pulled back into range");
+  check(z.distance <= 8 && z.width >= 0.4f && z.lights == 0 && z.sharpen == fx::kSharpenDefault,
+        "silly values in the file are pulled back into range");
   unlink(path.c_str());
+}
+
+// ---------------------------------------------------------------- sharpening (the CPU copy of the GPU's maths)
+
+// A w x h grey picture from a function of x and y (0..255).
+template <class F>
+std::vector<uint8_t> greyPicture(uint32_t w, uint32_t h, F f) {
+  std::vector<uint8_t> p(size_t(w) * h * 4);
+  for (uint32_t y = 0; y < h; ++y)
+    for (uint32_t x = 0; x < w; ++x) {
+      uint8_t* q = &p[(size_t(y) * w + x) * 4];
+      q[0] = q[1] = q[2] = uint8_t(f(x, y));
+      q[3] = 255;
+    }
+  return p;
+}
+
+void testSharpen() {
+  const uint32_t w = 32, h = 8;
+  std::vector<uint8_t> out(size_t(w) * h * 4);
+
+  auto flat = greyPicture(w, h, [](uint32_t, uint32_t) { return 140; });
+  bool same = true;
+  for (int lv = 0; lv < fx::kSharpenLevels; ++lv) {
+    fx::sharpenCpu(flat.data(), out.data(), w, h, fx::sharpenFor(lv));
+    same &= out == flat;
+  }
+  check(same, "sharpening leaves a flat grey picture exactly as it was, at every level");
+
+  // A soft step from 60 to 190 over four pixels: its shoulders are pushed apart (darker below, lighter above), which
+  // is what makes it look crisper. Far from it nothing changes.
+  auto soft = greyPicture(w, h, [](uint32_t x, uint32_t) { return x < 14 ? 60 : x > 17 ? 190 : 60 + int(x - 13) * 26; });
+  fx::sharpenCpu(soft.data(), out.data(), w, h, fx::sharpenFor(0));
+  check(out == soft, "Off changes nothing");
+  auto span = [&](const std::vector<uint8_t>& p) { return p[(4 * w + 18) * 4] - p[(4 * w + 13) * 4]; };
+  int across[fx::kSharpenLevels] = {span(soft), 0, 0, 0};
+  bool farSame = true;
+  for (int lv = 1; lv < fx::kSharpenLevels; ++lv) {
+    fx::sharpenCpu(soft.data(), out.data(), w, h, fx::sharpenFor(lv));
+    across[lv] = span(out);
+    farSame &= out[(4 * w + 3) * 4] == 60 && out[(4 * w + 28) * 4] == 190;
+  }
+  check(across[0] < across[1] && across[1] < across[2] && across[2] < across[3],
+        "a soft edge gets more contrast at each level (%d, %d, %d, %d)", across[0], across[1], across[2], across[3]);
+  check(farSame, "flat parts away from the edge don't change");
+
+  // Black right next to white has no room to go further: no halo, nothing changes.
+  auto hard = greyPicture(w, h, [](uint32_t x, uint32_t) { return x < 16 ? 0 : 255; });
+  fx::sharpenCpu(hard.data(), out.data(), w, h, fx::sharpenFor(3));
+  check(out == hard, "a hard black/white edge is left alone (no halos)");
+
+  // A dark grey line on mid grey: sharpened, but the result stays inside black..white and the line keeps its place.
+  auto line = greyPicture(w, h, [](uint32_t x, uint32_t) { return x == 10 ? 90 : 128; });
+  fx::sharpenCpu(line.data(), out.data(), w, h, fx::sharpenFor(2));
+  int mid = out[(4 * w + 10) * 4], side = out[(4 * w + 9) * 4];
+  check(mid < 90 && side > 128 && side < 160, "a thin line gets darker in the middle with a light edge (%d, %d)", mid,
+        side);
+
+  // One bright speck: the noise guard sharpens it less than Strong, which has no guard.
+  auto speck = greyPicture(w, h, [](uint32_t x, uint32_t y) { return x == 8 && y == 4 ? 150 : 120; });
+  fx::sharpenCpu(speck.data(), out.data(), w, h, fx::sharpenFor(2));
+  int guarded = out[(4 * w + 8) * 4];
+  fx::sharpenCpu(speck.data(), out.data(), w, h, fx::Sharpen{1.0f, false});
+  int unguarded = out[(4 * w + 8) * 4];
+  check(guarded > 150 && guarded < unguarded, "a lone speck is boosted less with the noise guard (%d vs %d)", guarded,
+        unguarded);
+
+  // Colour: a red/blue edge mustn't change hue in the flat parts, and alpha always comes out 255.
+  std::vector<uint8_t> col(size_t(w) * h * 4);
+  for (uint32_t i = 0; i < w * h; ++i) {
+    bool left = (i % w) < 16;
+    col[i * 4 + 0] = left ? 200 : 30;
+    col[i * 4 + 1] = 40;
+    col[i * 4 + 2] = left ? 30 : 200;
+    col[i * 4 + 3] = 7;
+  }
+  fx::sharpenCpu(col.data(), out.data(), w, h, fx::sharpenFor(3));
+  const uint8_t* a = &out[(4 * w + 4) * 4];
+  check(a[0] == 200 && a[1] == 40 && a[2] == 30 && a[3] == 255, "colour stays put away from edges, alpha is 255");
+
+  check(fx::sharpenFromKey("medium") == 2 && fx::sharpenFromKey("3") == 3 && fx::sharpenFromKey("off") == 0 &&
+            fx::sharpenFromKey("banana") == -1 && fx::sharpenFromKey("9") == -1,
+        "sharpen levels read from words and digits");
 }
 
 }  // namespace
@@ -433,6 +520,7 @@ int main() {
   testDescriptors();
   testAssembler();
   testScreen();
+  testSharpen();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

@@ -1,0 +1,4 @@
+#version 450
+// The sharpening that reads the frame the CPU unpacked into the upload buffer. The maths is in sharpen.glsl.
+#extension GL_GOOGLE_include_directive : require
+#include "sharpen.glsl"

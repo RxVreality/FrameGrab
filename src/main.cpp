@@ -24,6 +24,7 @@
 #include "capture.h"
 #include "panel.h"
 #include "screen.h"
+#include "sharpen.h"
 #include "vkupload.h"
 
 using cap::Clock;
@@ -159,13 +160,17 @@ class Capture {
 // ---------------------------------------------------------------- numbers for the panel
 
 struct Rolling {
-  int frames = 0;
-  double delaySum = 0, convertSum = 0, fps = 0, delay = 0, convert = 0;
+  int frames = 0, sharpened = 0;
+  double delaySum = 0, convertSum = 0, sharpenSum = 0, fps = 0, delay = 0, convert = 0, sharpen = -1;
   Clock::time_point since = Clock::now();
-  void add(double delayMs, double convertMs) {
+  void add(double delayMs, double convertMs, double sharpenMs) {
     ++frames;
     delaySum += delayMs;
     convertSum += convertMs;
+    if (sharpenMs >= 0) {
+      ++sharpened;
+      sharpenSum += sharpenMs;
+    }
   }
   // Once a second: true when the numbers changed.
   bool roll() {
@@ -174,8 +179,9 @@ struct Rolling {
     fps = frames / s;
     delay = frames ? delaySum / frames : 0;
     convert = frames ? convertSum / frames : 0;
-    frames = 0;
-    delaySum = convertSum = 0;
+    sharpen = sharpened ? sharpenSum / sharpened : -1;  // -1: off, or the GPU can't time it
+    frames = sharpened = 0;
+    delaySum = convertSum = sharpenSum = 0;
     since = Clock::now();
     return true;
   }
@@ -432,6 +438,10 @@ class App {
     else if (id == "farther") s.distance += 0.25f;
     else if (id == "curve") s.curved = !s.curved;
     else if (id == "lights") s.lights = (s.lights + 1) % 3;
+    else if (id == "sharpen") {
+      s.sharpen = (s.sharpen + 1) % fx::kSharpenLevels;
+      app::logf("sharpen: %s", fx::sharpenName(s.sharpen));
+    }
     else if (id == "lower") s.height -= 0.1f;
     else if (id == "higher") s.height += 0.1f;
     else if (id == "source") {
@@ -508,9 +518,10 @@ class App {
       if (++badFrames_ % 60 == 1) app::logf("frame not shown: %s", dst ? err.c_str() : "no GPU memory");
       return;
     }
-    vr::EVROverlayError e = gpu_.finish(screen_);
+    fx::Sharpen sharp = fx::sharpenFor(settings_.sharpen);
+    vr::EVROverlayError e = gpu_.finish(screen_, sharp);
     if (e != vr::VROverlayError_None && ++badFrames_ % 60 == 1) app::logf("SetOverlayTexture: %d", int(e));
-    stats_.add(msSince(arrived), convertMs);
+    stats_.add(msSince(arrived), convertMs, sharp.on() && gpu_.canSharpen() ? gpu_.lastSharpenMs() : -1);
     if (!shownCard_.empty()) {
       shownCard_.clear();
       panelDirty_ = true;
@@ -558,6 +569,7 @@ class App {
     ui::PanelState st;
     st.settings = &settings_;
     st.screenShown = screenShown_;
+    st.canSharpen = gpu_.canSharpen();
     st.sourceLabel = capture_.sourceLabel();
     const cap::DeviceInfo* d = capture_.current();
     char b[256];
@@ -573,6 +585,10 @@ class App {
         snprintf(b, sizeof b, "%.0f fps on screen  \u00b7  %.0f ms inside FrameGrab  \u00b7  %.1f ms to unpack", stats_.fps,
                  stats_.delay, stats_.convert);
         st.hint = b;
+        if (stats_.sharpen >= 0) {
+          snprintf(b, sizeof b, "  \u00b7  %.1f ms to sharpen", stats_.sharpen);
+          st.hint += b;
+        }
         break;
       case State::Starting:
         st.headline = "Starting " + (d ? d->name : std::string("the capture card"));

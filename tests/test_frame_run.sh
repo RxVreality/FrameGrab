@@ -74,6 +74,8 @@ cp "$DATA/framegrab.log" "$OUT/framegrab-screen.log" 2>/dev/null
 expect "the program ran and quit cleanly (exit $code)" "[ $code -eq 0 ]"
 expect "every check inside the run passed" "grep -q 'RESULT PASS' '$FAKE_STEAMVR_LOG'"
 expect "the settings were saved" "grep -q 'curved = no' '$DATA/settings.txt' && grep -q 'test_picture = yes' '$DATA/settings.txt'"
+expect "with Sharpen pressed twice: off" "grep -q 'sharpen = off' '$DATA/settings.txt'"
+expect "the GPU could sharpen" "grep -q 'sharpening ready' '$OUT/framegrab-screen.log'"
 cp "$DATA/settings.txt" "$OUT/settings.txt" 2>/dev/null
 
 echo "--- updating over the top"

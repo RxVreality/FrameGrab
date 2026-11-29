@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include "screen.h"
+#include "sharpen.h"
 
 namespace screen {
 
@@ -14,6 +15,7 @@ void Settings::clamp() {
   width = lim(width, 0.4f, 12.0f);
   height = lim(height, -2.0f, 2.0f);
   if (lights < 0 || lights > 2) lights = 0;
+  if (sharpen < 0 || sharpen >= fx::kSharpenLevels) sharpen = fx::kSharpenDefault;
 }
 
 bool Settings::load(const std::string& path) {
@@ -33,6 +35,7 @@ bool Settings::load(const std::string& path) {
     else if (k == "height") height = strtof(v.c_str(), nullptr);
     else if (k == "curved") curved = v == "1" || v == "yes" || v == "true";
     else if (k == "lights") lights = atoi(v.c_str());
+    else if (k == "sharpen") sharpen = fx::sharpenFromKey(v.c_str());
     else if (k == "device") device = v;
     else if (k == "test_picture") testPicture = v == "1" || v == "yes" || v == "true";
   }
@@ -51,6 +54,7 @@ bool Settings::save(const std::string& path) const {
     f << "height = " << height << "\n";
     f << "curved = " << (curved ? "yes" : "no") << "\n";
     f << "lights = " << lights << "\n";
+    f << "sharpen = " << fx::sharpenKey(sharpen) << "\n";
     f << "device = " << device << "\n";
     f << "test_picture = " << (testPicture ? "yes" : "no") << "\n";
     if (!f) return false;

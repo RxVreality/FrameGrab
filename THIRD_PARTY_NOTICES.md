@@ -9,6 +9,7 @@ copy of this file has the full licence texts appended.
 | libjpeg-turbo 3.1.0 | decoding MJPEG from capture cards | IJG, BSD 3-Clause, zlib | https://libjpeg-turbo.org |
 | libusb 1.0.27 | reading capture cards over USB | GNU LGPL 2.1 or later | https://libusb.info |
 | Barlow (Regular, SemiBold) | the font on the panel and messages | SIL Open Font License 1.1 | https://github.com/jpt/barlow |
+| RCAS sharpening from AMD FidelityFX FSR 1 (rewritten in `src/shaders/sharpen.glsl`) | the Sharpen setting | MIT | https://github.com/GPUOpen-Effects/FidelityFX-FSR |
 
 libusb is built into the program. As the LGPL asks, you can rebuild FrameGrab with your own changed libusb: the full
 source, and `deps.sh`, which fetches and builds libusb, are in this repository.

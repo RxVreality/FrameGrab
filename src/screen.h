@@ -20,6 +20,7 @@ struct Settings {
   float height = 0.0f;    // metres above (or below) eye level
   bool curved = true;
   int lights = 0;          // 0 = see the room, 1 = dim, 2 = dark
+  int sharpen = 2;         // 0 Off .. 3 Strong (fx::sharpenFor); 2 = Medium, fx::kSharpenDefault
   std::string device;      // the card picked last time (its name), so it's picked again
   bool testPicture = false;
 

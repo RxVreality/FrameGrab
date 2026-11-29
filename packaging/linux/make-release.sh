@@ -27,6 +27,8 @@ cp "$ROOT/LICENSE" "$STAGE/"
   cat "$ROOT/third_party/fonts/Barlow/OFL.txt"
   printf '\n\n## libusb licence (GNU LGPL 2.1)\n\n'
   cat "$ROOT/build/deps/share/licenses/libusb-COPYING"
+  printf '\n\n## AMD FidelityFX FSR 1 licence (MIT)\n\n'
+  cat "$ROOT/third_party/licenses/FidelityFX-FSR-LICENSE.txt"
 } > "$STAGE/THIRD_PARTY_NOTICES.md"
 cp "$HERE/install.sh" "$HERE/uninstall.sh" "$HERE/allow-usb.sh" "$HERE/open-framegrab.sh" "$HERE/framegrab.vrmanifest.in" \
   "$HERE/framegrab.desktop.in" "$STAGE/"

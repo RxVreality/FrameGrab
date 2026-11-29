@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <string>
 
+#include "sharpen.h"
+
 namespace gpu {
 
 class Uploader {
@@ -25,9 +27,13 @@ class Uploader {
   bool ready() const;
 
   // Two steps for video: begin() hands out the memory for the overlay's next w*h RGBA picture (rows *stride bytes
-  // apart), finish() sends it. Nothing is shown if finish() isn't called.
+  // apart), finish() sends it, sharpened on the GPU on the way if asked. Nothing is shown if finish() isn't called.
   uint8_t* begin(vr::VROverlayHandle_t o, uint32_t w, uint32_t h, size_t* stride);
-  vr::EVROverlayError finish(vr::VROverlayHandle_t o);
+  vr::EVROverlayError finish(vr::VROverlayHandle_t o, fx::Sharpen sharpen = {});
+
+  // Whether finish() can sharpen on this GPU, and how long the last sharpening took on it (ms, -1 if unknown).
+  bool canSharpen() const;
+  double lastSharpenMs() const;
 
   // One step, for panels drawn by cairo: rgba is straight-alpha RGBA, rows w*4 bytes.
   vr::EVROverlayError upload(vr::VROverlayHandle_t o, const uint8_t* rgba, uint32_t w, uint32_t h);
