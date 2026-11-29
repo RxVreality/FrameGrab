@@ -14,6 +14,7 @@ find_package(Threads REQUIRED)
 pkg_check_modules(CAIRO REQUIRED cairo)
 pkg_check_modules(FREETYPE REQUIRED freetype2)
 pkg_check_modules(VULKAN REQUIRED vulkan)
+find_program(GLSLANG glslangValidator REQUIRED)
 
 # libusb and libjpeg-turbo are built into the program by deps.sh. cairo, FreeType, Vulkan and the C library come from
 # SteamOS. -fsigned-char: plain char is unsigned on ARM, and nothing here should depend on that.
@@ -34,13 +35,40 @@ set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
 set(CMAKE_INSTALL_RPATH "/opt/steamvr/bin/linuxarm64:\$ORIGIN")
 
 set(CORE_SRC src/app.cpp src/capture.cpp src/capture_usb.cpp src/capture_v4l2.cpp src/capture_test.cpp src/convert.cpp
-             src/uvc.cpp src/font.cpp src/settings.cpp src/panel.cpp)
+             src/uvc.cpp src/font.cpp src/settings.cpp src/panel.cpp src/pacing.cpp)
 add_library(core STATIC ${CORE_SRC})
 target_link_libraries(core PUBLIC ${DEPS}/lib/libturbojpeg.a ${DEPS}/lib/libusb-1.0.a ${CAIRO_LIBRARIES}
                       ${FREETYPE_LIBRARIES} Threads::Threads)
 
-add_executable(framegrab src/main.cpp src/vkupload.cpp src/audio.cpp)
-target_link_libraries(framegrab PRIVATE core openvr_api ${VULKAN_LIBRARIES} ${CMAKE_DL_LIBS})
+# GPU shaders: src/shaders/<stem>.comp becomes build/shaders/<stem>.h, holding `const uint32_t <stem>_spv[]` (SPIR-V).
+set(SHADER_DIR ${CMAKE_BINARY_DIR}/shaders)
+file(GLOB SHADER_INCLUDES ${CMAKE_SOURCE_DIR}/src/shaders/*.glsl)
+set(SHADER_HEADERS "")
+function(add_shader stem)
+  set(out ${SHADER_DIR}/${stem}.h)
+  add_custom_command(OUTPUT ${out}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_DIR}
+    COMMAND ${GLSLANG} -V --target-env vulkan1.1 ${ARGN} --vn ${stem}_spv -o ${out} ${CMAKE_SOURCE_DIR}/src/shaders/${stem}.comp
+    DEPENDS ${CMAKE_SOURCE_DIR}/src/shaders/${stem}.comp ${SHADER_INCLUDES}
+    VERBATIM)
+  set(SHADER_HEADERS ${SHADER_HEADERS} ${out} PARENT_SCOPE)
+endfunction()
+# Smooth motion (src/motion.cpp).
+add_shader(shrink_r16)
+add_shader(shrink_rgba16)
+add_shader(search)
+add_shader(search_shared)
+add_shader(smooth)
+add_shader(render)
+add_custom_target(shaders DEPENDS ${SHADER_HEADERS})
+
+add_library(motion STATIC src/motion.cpp)
+add_dependencies(motion shaders)
+target_include_directories(motion PRIVATE ${CMAKE_BINARY_DIR})
+target_link_libraries(motion PUBLIC ${VULKAN_LIBRARIES})
+
+add_executable(framegrab src/main.cpp src/vkupload.cpp src/audio.cpp src/smooth.cpp)
+target_link_libraries(framegrab PRIVATE core motion openvr_api ${VULKAN_LIBRARIES} ${CMAKE_DL_LIBS})
 add_custom_command(TARGET framegrab POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/third_party/fonts/Barlow ${CMAKE_SOURCE_DIR}/dist/fonts
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/third_party/openvr/bin/linuxarm64/libopenvr_api.so ${CMAKE_SOURCE_DIR}/dist/
@@ -51,6 +79,11 @@ add_custom_command(TARGET framegrab POST_BUILD
 add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE core)
 add_dependencies(test_core framegrab)  # fonts in dist/
+
+# Smooth motion against the truth, on this machine's GPU (a software one on the build machine).
+add_executable(test_motion tests/test_motion.cpp)
+target_link_libraries(test_motion PRIVATE core motion)
+add_dependencies(test_motion framegrab)
 
 add_executable(test_pictures tests/test_pictures.cpp)
 target_link_libraries(test_pictures PRIVATE core)

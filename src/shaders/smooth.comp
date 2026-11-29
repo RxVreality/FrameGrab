@@ -1,0 +1,33 @@
+#version 450
+// Tidies the motion: each block takes the vector most like its eight neighbours' (a vector median). A lone wrong
+// answer disappears, while the edge between two things moving differently stays sharp.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 6, rgba16f) uniform readonly image2D src;
+layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D dst;
+
+void main() {
+  ivec2 id = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 n = imageSize(src);
+  if (id.x >= n.x || id.y >= n.y) return;
+  vec4 v[9];
+  // The block itself first, so it wins ties.
+  v[0] = imageLoad(src, id);
+  int k = 1;
+  for (int dy = -1; dy <= 1; ++dy)
+    for (int dx = -1; dx <= 1; ++dx)
+      if (dx != 0 || dy != 0) v[k++] = imageLoad(src, clamp(id + ivec2(dx, dy), ivec2(0), n - 1));
+  int bi = 0;
+  float bs = 1e30;
+  for (int i = 0; i < 9; ++i) {
+    float s = 0.0;
+    for (int j = 0; j < 9; ++j) {
+      vec2 d = abs(v[i].xy - v[j].xy);
+      s += d.x + d.y;
+    }
+    if (s < bs) {
+      bs = s;
+      bi = i;
+    }
+  }
+  imageStore(dst, id, vec4(v[bi].xy, v[0].zw));
+}
