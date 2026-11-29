@@ -381,7 +381,11 @@ void shoot(const std::string& key, const std::string& name) {
     g.wantShot = key;
     g.shotName = name;
   }
-  waitFor(3000, [] { return g.wantShot.empty(); });
+  if (!waitFor(3000, [] { return g.wantShot.empty(); })) {
+    say("(no new picture on %s within 3 s, so no %s.png)", key.c_str(), name.c_str());
+    std::lock_guard<std::mutex> lock(g.m);
+    g.wantShot.clear();
+  }
 }
 
 // A laser click at panel pixels (x, y), y from the top. SteamVR's mouse has y going up.

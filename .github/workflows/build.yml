@@ -1,5 +1,8 @@
 # Every push is built and tested on a real ARM64 machine, the Steam Frame's kind of CPU. Ubuntu 22.04 for its older C
-# library, so the result runs on anything newer. Nothing is released from here.
+# library, so the result runs on anything newer.
+#
+# The download and the test pictures go on a draft release called ci-latest, replaced every run. Drafts are never
+# public, and release files don't use the account's Actions artifact storage (which is full).
 name: Build
 
 on:
@@ -7,6 +10,9 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   frame:
@@ -18,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config g++ file curl bzip2 \
-            libcairo2-dev libfreetype-dev libvulkan-dev mesa-vulkan-drivers
+            libcairo2-dev libfreetype-dev libvulkan-dev mesa-vulkan-drivers libpulse-dev
 
       - uses: actions/cache@v4
         with:
@@ -35,18 +41,18 @@ jobs:
       - name: Install it and run it against a simulated SteamVR
         run: sh tests/test_frame_run.sh build/release-frame/FrameGrab-*-linux-arm64.tar.gz build/frame-run
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: framegrab-frame
-          path: |
-            build/release-frame/*.tar.gz
-            build/release-frame/*.sha256
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: pictures
-          retention-days: 14
-          path: |
-            build/pictures/
-            build/frame-run/
+      - name: Hand over the download and the pictures (draft release ci-latest)
+        if: always() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir -p build/out
+          cp build/release-frame/*.tar.gz build/release-frame/*.sha256 build/out/ 2>/dev/null || true
+          tar czf build/out/pictures.tar.gz -C build pictures frame-run 2>/dev/null || true
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name == "ci-latest") | .id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
+          done
+          gh release create ci-latest --draft --target "$GITHUB_SHA" --title "Latest build (${GITHUB_SHA::7})" \
+            --notes "Built from $GITHUB_SHA by the Build workflow. A draft that's never published: it's how the build hands its files over." \
+            build/out/*

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "app.h"
+#include "audio.h"
 #include "capture.h"
 #include "panel.h"
 #include "screen.h"
@@ -353,6 +354,7 @@ class App {
       if (msSince(lastTick) > 250) {
         lastTick = Clock::now();
         capture_.tick();
+        syncAudio();
         placeIfNeeded();
         if (capture_.state() != State::Live) showCard();
       }
@@ -465,6 +467,17 @@ class App {
     }
   }
 
+  // The card's sound follows the card: on for a real one, off for the test picture or none.
+  void syncAudio() {
+    const cap::DeviceInfo* d = capture_.current();
+    std::string want = d && d->backend != cap::Backend::Test ? d->id : "";
+    if (want == audioFor_) return;
+    audioFor_ = want;
+    if (want.empty()) audio_.stop();
+    else audio_.start(d->vid, d->pid, d->name);
+    panelDirty_ = true;
+  }
+
   // The screen goes in front of the head once the headset is tracking, and again on Recenter.
   void placeIfNeeded() {
     if (placed_) return;
@@ -552,9 +565,9 @@ class App {
       case State::Live:
         st.live = true;
         st.headline = "Live: " + (d ? d->name : std::string("?"));
-        snprintf(b, sizeof b, "%s  Ã‚Â·  %s", capture_.mode().text().c_str(), d ? cap::backendName(d->backend) : "");
+        snprintf(b, sizeof b, "%s  Ãƒâ€šÃ‚Â·  %s", capture_.mode().text().c_str(), d ? cap::backendName(d->backend) : "");
         st.detail = b;
-        snprintf(b, sizeof b, "%.0f fps on screen  Ã‚Â·  %.0f ms inside FrameGrab  Ã‚Â·  %.1f ms to unpack", stats_.fps,
+        snprintf(b, sizeof b, "%.0f fps on screen  Ãƒâ€šÃ‚Â·  %.0f ms inside FrameGrab  Ãƒâ€šÃ‚Â·  %.1f ms to unpack", stats_.fps,
                  stats_.delay, stats_.convert);
         st.hint = b;
         break;
@@ -591,6 +604,8 @@ class App {
   gpu::Uploader gpu_;
   cap::Converter conv_;
   ui::Panel panel_;
+  audio::Loop audio_;
+  std::string audioFor_;
   Rolling stats_;
   vr::VROverlayHandle_t screen_ = 0, room_ = 0, dash_ = 0, thumb_ = 0;
   vr::HmdMatrix34_t anchor_{};
