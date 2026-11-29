@@ -310,6 +310,41 @@ int probe(int argc, char** argv) {
 
 // ---------------------------------------------------------------- the window
 
+// The window's own icon (X11's _NET_WM_ICON, set by SDL). On the Frame, gamescope shows it as FrameGrab's picture in
+// the SteamVR dashboard's bar; a window without one gets a question mark there. framegrab.png sits beside the program.
+void setWindowIcon(SDL_Window* win) {
+  std::string path = app::exeDir() + "/framegrab.png";
+  cairo_surface_t* png = cairo_image_surface_create_from_png(path.c_str());
+  if (cairo_surface_status(png) != CAIRO_STATUS_SUCCESS || cairo_image_surface_get_format(png) != CAIRO_FORMAT_ARGB32) {
+    app::logf("window icon: can't read %s", path.c_str());
+    cairo_surface_destroy(png);
+    return;
+  }
+  int w = cairo_image_surface_get_width(png), h = cairo_image_surface_get_height(png);
+  int stride = cairo_image_surface_get_stride(png);
+  const unsigned char* data = cairo_image_surface_get_data(png);
+  // cairo keeps colour multiplied by alpha; a window icon wants it plain.
+  std::vector<uint32_t> px((size_t)w * h);
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      uint32_t p;
+      memcpy(&p, data + (size_t)y * stride + (size_t)x * 4, 4);
+      uint32_t a = p >> 24, c[3] = {(p >> 16) & 255, (p >> 8) & 255, p & 255};
+      if (a > 0 && a < 255)
+        for (uint32_t& v : c) v = std::min<uint32_t>(255, (v * 255 + a / 2) / a);
+      px[(size_t)y * w + x] = a << 24 | c[0] << 16 | c[1] << 8 | c[2];
+    }
+  cairo_surface_destroy(png);
+  SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(px.data(), w, h, 32, w * 4, SDL_PIXELFORMAT_ARGB8888);
+  if (!s) {
+    app::logf("window icon: %s", SDL_GetError());
+    return;
+  }
+  SDL_SetWindowIcon(win, s);
+  SDL_FreeSurface(s);
+  app::logf("window icon: %dx%d", w, h);
+}
+
 class WindowApp {
  public:
   int run(bool windowed) {
@@ -317,7 +352,9 @@ class WindowApp {
       app::logf("SDL: %s", SDL_GetError());
       return 1;
     }
-    Uint32 flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | (windowed ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    // Made hidden and shown once it has its icon, so gamescope sees the icon from the window's first moment.
+    Uint32 flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN |
+                   (windowed ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
     win_ = SDL_CreateWindow("FrameGrab", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, windowed ? 1280 : 1920,
                             windowed ? 720 : 1080, flags);
     if (!win_) {
@@ -325,6 +362,8 @@ class WindowApp {
       SDL_Quit();
       return 1;
     }
+    setWindowIcon(win_);
+    SDL_ShowWindow(win_);
     std::string info;
     if (!gpu_.init(win_, &info)) {
       app::logf("GPU: %s", info.c_str());
