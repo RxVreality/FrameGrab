@@ -3,8 +3,8 @@
 Plug an HDMI capture card into your Steam Frame and play a Switch 2 (or any console, camera or PC) on a big screen
 in the headset, like Meta's HDMI Link on a Quest.
 
-**Status: early, not tried on a headset yet.** Everything below is built and tested on an ARM64 machine with a
-simulated SteamVR. Nothing here has run on a real Frame with a real capture card yet.
+**Status: early.** It has shown a console through a capture card on a real Frame, with sound. Every build is also
+tested on an ARM64 machine against a simulated SteamVR, including a simulated controller carrying the screen.
 
 ## How it works
 
@@ -13,13 +13,22 @@ SteamOS on the Frame has no driver for USB video devices
 capture card over USB itself, with its own small UVC driver (`src/capture_usb.cpp`). If the kernel driver is there
 (Valve turns it on, or you built it yourself), FrameGrab uses that instead (`src/capture_v4l2.cpp`).
 
-The picture goes to SteamVR as an overlay: a curved screen that floats in front of you over whatever the Frame is
-showing, with its controls in the SteamVR dashboard (size, distance, height, curve, lights).
+The picture goes to SteamVR as an overlay: a curved 16:9 screen that floats in front of you over whatever the Frame
+is showing.
+
+- **Move it like any SteamVR panel:** point a controller at the bar under the screen (it lights up and a pointer
+  appears), hold the trigger or grip, and carry it. While holding, the stick pushes it away or pulls it closer
+  (up/down) and makes it bigger or smaller (right/left). It always stays upright and turns to face you.
+- **The rest is in the SteamVR dashboard** (FrameGrab's tab): Recenter, Curved/Flat, Lights (room view, dim, off),
+  Picture (smoothest / sharpest / sharpest at 30 fps), the source (your card or a test picture), Hide and Quit.
+
+Tried on a Steam Frame with a Warrky USB 3.0 card (MS2130 chip, `345f:2130`): over the Frame's USB 2 port it sends
+MJPEG at up to 1360x768 at 60 fps or 1920x1080 at 50, with sound.
 
 - The Frame's USB-C port is USB 2.0, so 1080p arrives as MJPEG, which FrameGrab decodes with libjpeg-turbo.
   Cards that can only send raw video at 1080p (USB 3 cards such as most Elgato models) will fall back to smaller sizes.
-- Sound: the Frame's kernel already has USB audio, so the card's sound shows up as a normal input. Playing it
-  through the headset isn't built yet.
+- Sound: the Frame's kernel already has USB audio, so the card's sound is a normal input; FrameGrab plays it in the
+  headset with a short buffer and stops when it closes.
 
 ## Install (on the Frame, in Desktop Mode's Konsole)
 
