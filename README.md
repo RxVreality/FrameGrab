@@ -69,6 +69,12 @@ presents once a refresh, every picture shown (FIFO), rather than the newest pict
   a sliding camera, a flying object and a racing road are 8 to 17 dB closer to what a game at twice the rate would show
   than repeating frames is. The timing (`src/pacing.cpp`) is checked in `tests/test_core.cpp`.
 
+## Work in progress
+
+- **3D depth from any HDMI picture** (experimental, only with Smooth motion off): work in progress, paused. It guesses
+  how far away each part of a flat game picture is and shows each eye a slightly different view, like looking through
+  a window. A test version runs on the Frame, but the picture still warps a little, so it isn't part of FrameGrab yet.
+
 ## Install (on the Frame, in Desktop Mode's Konsole, with Steam running)
 
 ```sh
