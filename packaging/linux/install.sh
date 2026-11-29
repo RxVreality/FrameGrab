@@ -64,7 +64,7 @@ fi
 
 echo "FrameGrab is installed in $APP"
 if "$APP/allow-usb.sh" --check >/dev/null 2>&1; then
-  echo "USB capture cards are already allowed."
+  echo "USB capture cards are already allowed (SteamOS does this itself on the Frame)."
 elif [ "$ASK_USB" = 1 ] && [ -t 0 ]; then
   echo
   "$APP/allow-usb.sh" || echo "The USB step didn't finish. Run it any time: sh $APP/allow-usb.sh"

@@ -11,14 +11,27 @@
 #   sh allow-usb.sh           do it (asks for your password)
 #   sh allow-usb.sh --check   say whether it's done, change nothing
 #   sh allow-usb.sh --remove  undo it
+#   sh allow-usb.sh --force   install the rule even where SteamOS already allows USB (for the 256 MB limit)
 set -eu
 
 RULE=/etc/udev/rules.d/70-framegrab.rules
 KEEP=/etc/atomic-update.conf.d/framegrab.conf
 
+# SteamOS on the Frame already hands every USB device to the person at the headset: Steam's own udev rules say
+# SUBSYSTEMS=="usb", TAG+="uaccess" (seen on SteamOS 0.5.11, 2026-11-29). Then there's nothing to do here.
+steamos_allows() {
+  grep -qsE '^SUBSYSTEMS=="usb", TAG\+="uaccess"' /usr/lib/udev/rules.d/*.rules
+}
+
 if [ "${1:-}" = --check ]; then
   [ -f "$RULE" ] && exit 0
+  steamos_allows && exit 0
   exit 1
+fi
+
+if [ "${1:-}" != --remove ] && [ "${1:-}" != --force ] && steamos_allows; then
+  echo "Nothing to do: SteamOS already lets you use USB capture cards. (Add --force to install the rule anyway.)"
+  exit 0
 fi
 
 if [ "$(id -u)" -ne 0 ]; then
