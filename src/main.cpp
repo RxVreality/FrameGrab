@@ -22,6 +22,7 @@
 #include "app.h"
 #include "audio.h"
 #include "capture.h"
+#include "input.h"
 #include "panel.h"
 #include "screen.h"
 #include "sharpen.h"
@@ -90,6 +91,27 @@ class Capture {
     return settings_.testPicture ? "Test picture" : "Looking for a capture card";
   }
 
+  // The Picture button: the next of the card's good modes (smooth, sharp, sharp at 30), remembered for the card.
+  void nextPicture() {
+    if (current_ < 0 || choices_.size() < 2) return;
+    size_t at = 0;
+    for (size_t k = 0; k < choices_.size(); ++k)
+      if (choices_[k] == mode_) at = k;
+    const cap::Mode& m = choices_[(at + 1) % choices_.size()];
+    if (devices_[current_].backend == cap::Backend::Test) testMode_ = m.key();
+    else settings_.mode = m.key();
+    int i = current_;
+    if (src_) src_->stop();
+    src_.reset();
+    current_ = -1;
+    openIndex(i);
+  }
+
+  std::string pictureLabel() const {
+    if (current_ < 0) return "Best for the card";
+    return mode_.label() + (choices_.size() > 1 && mode_ == choices_[0] ? "  (smoothest)" : "");
+  }
+
   void close() {
     if (src_) src_->stop();
     src_.reset();
@@ -127,7 +149,11 @@ class Capture {
   void openIndex(int i) {
     const cap::DeviceInfo& d = devices_[i];
     std::string err;
-    mode_ = cap::pickMode(d.modes);
+    choices_ = cap::pictureChoices(d.modes);
+    mode_ = choices_.empty() ? cap::pickMode(d.modes) : choices_[0];
+    const std::string& want = d.backend == cap::Backend::Test ? testMode_ : settings_.mode;
+    for (const cap::Mode& m : choices_)
+      if (m.key() == want) mode_ = m;
     app::logf("capture: opening %s (%s), %s", d.name.c_str(), cap::backendName(d.backend), mode_.text().c_str());
     auto s = cap::openSource(d, &err);
     if (s && s->start(mode_, &box_, &err)) {
@@ -152,6 +178,8 @@ class Capture {
   std::unique_ptr<cap::Source> src_;
   cap::Mailbox box_;
   cap::Mode mode_;
+  std::vector<cap::Mode> choices_;
+  std::string testMode_;  // the test picture's Picture choice, not saved: it's only for trying things
   State state_ = State::Searching;
   std::string problem_, blockedName_;
   Clock::time_point nextScan_{}, started_{}, lastFrame_{};
@@ -161,12 +189,14 @@ class Capture {
 
 struct Rolling {
   int frames = 0, sharpened = 0;
-  double delaySum = 0, convertSum = 0, sharpenSum = 0, fps = 0, delay = 0, convert = 0, sharpen = -1;
+  double delaySum = 0, convertSum = 0, bytesSum = 0, sharpenSum = 0, fps = 0, delay = 0, convert = 0, kb = 0;
+  double sharpen = -1;  // ms on the GPU; -1: off, or the GPU can't time it
   Clock::time_point since = Clock::now();
-  void add(double delayMs, double convertMs, double sharpenMs) {
+  void add(double delayMs, double convertMs, size_t bytes, double sharpenMs) {
     ++frames;
     delaySum += delayMs;
     convertSum += convertMs;
+    bytesSum += double(bytes);
     if (sharpenMs >= 0) {
       ++sharpened;
       sharpenSum += sharpenMs;
@@ -179,9 +209,10 @@ struct Rolling {
     fps = frames / s;
     delay = frames ? delaySum / frames : 0;
     convert = frames ? convertSum / frames : 0;
-    sharpen = sharpened ? sharpenSum / sharpened : -1;  // -1: off, or the GPU can't time it
+    kb = frames ? bytesSum / frames / 1024 : 0;
+    sharpen = sharpened ? sharpenSum / sharpened : -1;
     frames = sharpened = 0;
-    delaySum = convertSum = sharpenSum = 0;
+    delaySum = convertSum = bytesSum = sharpenSum = 0;
     since = Clock::now();
     return true;
   }
@@ -329,6 +360,8 @@ class App {
 
     O->CreateOverlay("framegrab.screen", "FrameGrab screen", &screen_);
     O->CreateOverlay("framegrab.room", "FrameGrab lights", &room_);
+    O->CreateOverlay("framegrab.bar", "FrameGrab grab bar", &bar_);
+    O->CreateOverlay("framegrab.laser", "FrameGrab pointer", &laser_);
     O->CreateDashboardOverlay("framegrab.dashboard", "FrameGrab", &dash_, &thumb_);
     O->SetOverlayWidthInMeters(dash_, 2.5f);
     O->SetOverlayInputMethod(dash_, vr::VROverlayInputMethod_Mouse);
@@ -336,6 +369,8 @@ class App {
     O->SetOverlayMouseScale(dash_, &sc);
     O->SetOverlaySortOrder(room_, 0);
     O->SetOverlaySortOrder(screen_, 1);
+    O->SetOverlaySortOrder(bar_, 2);
+    O->SetOverlaySortOrder(laser_, 3);
     {
       ui::Canvas icon(128, 128);
       ui::drawIcon(icon);
@@ -343,20 +378,33 @@ class App {
       std::vector<uint8_t> black(8 * 8 * 4, 0);
       for (size_t i = 3; i < black.size(); i += 4) black[i] = 255;
       gpu_.upload(room_, black.data(), 8, 8);
+      ui::Canvas bar(512, 128);
+      ui::drawGrabBar(bar);
+      gpu_.upload(bar_, bar.rgba().data(), 512, 128);
+      ui::Canvas laser(8, 128);
+      ui::drawLaser(laser);
+      gpu_.upload(laser_, laser.rgba().data(), 8, 128);
     }
+    O->SetOverlayWidthInMeters(laser_, kLaserWidth);
+    O->SetOverlayColor(laser_, 0.98f, 0.72f, 0.20f);
     applyShape();
     O->ShowOverlay(screen_);
     showCard();
     drawPanel();
     if (openPanel) O->ShowDashboard("framegrab.dashboard");
     conv_.setThreads(3);
+    std::string err;
+    if (hands_.init(app::exeDir() + "/input/actions.json", &err)) app::logf("controllers: ready");
+    else app::logf("controllers: %s (the screen can still be moved with Recenter)", err.c_str());
 
-    auto lastTick = Clock::now() - 1s, lastPanel = Clock::now();
+    auto lastTick = Clock::now() - 1s, lastPanel = Clock::now(), lastLog = Clock::now();
     while (running_) {
-      // Sleep until a frame comes in, but never long: SteamVR's events and the panel need answering too.
-      capture_.box().waitFor(capture_.state() == State::Live ? 8ms : 20ms);
+      // Sleep until a frame comes in, but never long: SteamVR's events, the controllers and the panel need answering
+      // too, and a screen being carried has to follow the hand smoothly.
+      capture_.box().waitFor(grab_ >= 0 ? 4ms : (capture_.state() == State::Live ? 8ms : 12ms));
       if (!events()) break;
       showFrame();
+      interact();
       if (msSince(lastTick) > 250) {
         lastTick = Clock::now();
         capture_.tick();
@@ -368,6 +416,12 @@ class App {
       if (panelShowing() && (panelDirty_ || (numbers && msSince(lastPanel) > 900))) {
         drawPanel();
         lastPanel = Clock::now();
+      }
+      if (numbers && capture_.state() == State::Live && msSince(lastLog) > 10000) {
+        lastLog = Clock::now();
+        app::logf("live: %s, %.1f fps, %.0f ms inside FrameGrab, %.1f ms to unpack, %.0f KB a frame, %llu dropped; %s",
+                  capture_.mode().text().c_str(), stats_.fps, stats_.delay, stats_.convert, stats_.kb,
+                  (unsigned long long)capture_.box().dropped(), audio_.status().c_str());
       }
     }
     capture_.close();
@@ -432,19 +486,16 @@ class App {
     app::logf("button: %s", id.c_str());
     screen::Settings& s = settings_;
     if (id == "recenter") placed_ = false;
-    else if (id == "smaller") s.width *= 0.85f;
-    else if (id == "bigger") s.width /= 0.85f;
-    else if (id == "closer") s.distance -= 0.25f;
-    else if (id == "farther") s.distance += 0.25f;
     else if (id == "curve") s.curved = !s.curved;
     else if (id == "lights") s.lights = (s.lights + 1) % 3;
     else if (id == "sharpen") {
       s.sharpen = (s.sharpen + 1) % fx::kSharpenLevels;
       app::logf("sharpen: %s", fx::sharpenName(s.sharpen));
     }
-    else if (id == "lower") s.height -= 0.1f;
-    else if (id == "higher") s.height += 0.1f;
-    else if (id == "source") {
+    else if (id == "picture") {
+      capture_.nextPicture();
+      shownCard_.clear();
+    } else if (id == "source") {
       capture_.next();
       shownCard_.clear();
     } else if (id == "screen") {
@@ -458,23 +509,158 @@ class App {
     placeIfNeeded();
   }
 
+  // Everything about the screen's shape and place, sent to SteamVR. Cheap enough to call every frame while carrying it.
   void applyShape() {
     auto O = vr::VROverlay();
     O->SetOverlayWidthInMeters(screen_, settings_.width);
     O->SetOverlayCurvature(screen_, screen::curvature(settings_));
+    O->SetOverlayTexelAspect(screen_, screen::texelAspect(texW_, texH_));
     O->SetOverlayWidthInMeters(room_, screen::roomWidth());
     O->SetOverlayCurvature(room_, 1.0f);
     O->SetOverlayAlpha(room_, settings_.lights == 2 ? 1.0f : 0.65f);
+    O->SetOverlayWidthInMeters(bar_, screen::barWidth(settings_));
     if (screenShown_) O->ShowOverlay(screen_);
     else O->HideOverlay(screen_);
+    if (screenShown_ && placed_) O->ShowOverlay(bar_);
+    else O->HideOverlay(bar_);
     if (settings_.lights > 0 && screenShown_) O->ShowOverlay(room_);
     else O->HideOverlay(room_);
     if (placed_) {
-      vr::HmdMatrix34_t m = screen::screenPose(anchor_, settings_);
-      O->SetOverlayTransformAbsolute(screen_, vr::TrackingUniverseStanding, &m);
+      O->SetOverlayTransformAbsolute(screen_, vr::TrackingUniverseStanding, &screenXf_);
+      vr::HmdMatrix34_t b = screen::barPose(screenXf_, settings_);
+      O->SetOverlayTransformAbsolute(bar_, vr::TrackingUniverseStanding, &b);
       vr::HmdMatrix34_t r = screen::roomPose(anchor_);
       O->SetOverlayTransformAbsolute(room_, vr::TrackingUniverseStanding, &r);
     }
+    showBar();
+  }
+
+  // The bar: faint while nothing points at it, amber when a controller does or is carrying the screen.
+  void showBar() {
+    bool lit = hover_ >= 0 || grab_ >= 0;
+    if (lit == barLit_ && barStyled_) return;
+    barLit_ = lit;
+    barStyled_ = true;
+    auto O = vr::VROverlay();
+    if (lit) O->SetOverlayColor(bar_, 0.98f, 0.72f, 0.20f);
+    else O->SetOverlayColor(bar_, 0.85f, 0.86f, 0.90f);
+    O->SetOverlayAlpha(bar_, lit ? 1.0f : 0.45f);
+  }
+
+  vr::TrackedDevicePose_t head() const {
+    vr::TrackedDevicePose_t pose{};
+    vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, &pose, 1);
+    return pose;
+  }
+
+  // Pointing at the bar and carrying the screen, like a SteamVR or Quest window. Trigger or grip on the bar picks it
+  // up; the screen then hangs above the end of the controller's ray, facing the eye. While held, the stick pushes it
+  // away or pulls it in (up/down) and makes it bigger or smaller (right/left).
+  void interact() {
+    auto O = vr::VROverlay();
+    double dt = std::min(0.05, std::chrono::duration<double>(Clock::now() - lastInteract_).count());
+    lastInteract_ = Clock::now();
+    // While the dashboard is open its own laser owns the controllers.
+    bool can = placed_ && screenShown_ && !O->IsDashboardVisible();
+    hands_.poll(can && (hover_ >= 0 || grab_ >= 0));
+    if (!can) {
+      if (grab_ >= 0) endGrab();
+      setHover(-1);
+      O->HideOverlay(laser_);
+      return;
+    }
+    vr::TrackedDevicePose_t hp = head();
+    screen::V3 eye = screen::position(hp.mDeviceToAbsoluteTracking);
+
+    if (grab_ >= 0) {
+      const input::Hand& h = hands_.hand[grab_];
+      if (!h.grab || !h.valid) {
+        endGrab();
+      } else {
+        screen::V3 o = screen::position(h.aim), d = screen::axis(h.aim, 2) * -1.0f;
+        auto dead = [](float v) { return std::fabs(v) < 0.25f ? 0.0f : (v - std::copysign(0.25f, v)) / 0.75f; };
+        grabDist_ = std::clamp(grabDist_ * float(std::exp(dead(h.stickY) * dt * 1.2)), 0.4f, 12.0f);
+        settings_.width = std::clamp(settings_.width * float(std::exp(dead(h.stickX) * dt * 0.9)), 0.4f, 12.0f);
+        screen::V3 tip = o + d * grabDist_;
+        vr::HmdMatrix34_t r = screen::facing(tip, eye);
+        screen::V3 barMid = tip + screen::axis(r, 0) * grabOffX_ + screen::axis(r, 1) * grabOffY_;
+        screenXf_ = screen::carriedPose(barMid, eye, settings_);
+        settings_.distance = std::clamp(screen::length(screen::position(screenXf_) - eye), 0.6f, 12.0f);
+        settings_.height = screen::position(screenXf_).y - eye.y;
+        applyShape();
+        showLaser(o, tip, eye);
+      }
+      return;
+    }
+
+    // Which hand points at the bar, if any. The one already pointing keeps it.
+    int pointing = -1;
+    float dist = 0;
+    screen::V3 at{};
+    for (int k = 0; k < 2; ++k) {
+      int i = hover_ >= 0 ? (k == 0 ? hover_ : 1 - hover_) : k;
+      const input::Hand& h = hands_.hand[i];
+      if (!h.valid) continue;
+      vr::VROverlayIntersectionParams_t p{};
+      p.vSource = {{h.aim.m[0][3], h.aim.m[1][3], h.aim.m[2][3]}};
+      p.vDirection = {{-h.aim.m[0][2], -h.aim.m[1][2], -h.aim.m[2][2]}};
+      p.eOrigin = vr::TrackingUniverseStanding;
+      vr::VROverlayIntersectionResults_t r{};
+      if (O->ComputeOverlayIntersection(bar_, &p, &r) && r.fDistance > 0.05f) {
+        pointing = i;
+        dist = r.fDistance;
+        at = {r.vPoint.v[0], r.vPoint.v[1], r.vPoint.v[2]};
+        break;
+      }
+    }
+    setHover(pointing);
+    if (pointing < 0) {
+      O->HideOverlay(laser_);
+      return;
+    }
+    const input::Hand& h = hands_.hand[pointing];
+    showLaser(screen::position(h.aim), at, eye);
+    if (h.grabEdge) {
+      grab_ = pointing;
+      // Remember where on the bar the ray touched, so the screen doesn't jump to centre itself on the ray.
+      grabDist_ = dist;
+      vr::HmdMatrix34_t b = screen::barPose(screenXf_, settings_);
+      screen::V3 toMid = screen::position(b) - at;
+      grabOffX_ = screen::dot(toMid, screen::axis(b, 0));
+      grabOffY_ = screen::dot(toMid, screen::axis(b, 1));
+      hands_.buzz(grab_, 0.6f, 0.03f);
+      app::logf("grab: picked up with the %s hand (%s pose), %.2f m along the ray", grab_ ? "right" : "left",
+                h.poseName, dist);
+      showBar();
+    }
+  }
+
+  void setHover(int hand) {
+    if (hand == hover_) return;
+    if (hand >= 0) hands_.buzz(hand, 0.25f, 0.01f);  // a tick when the ray finds the bar
+    hover_ = hand;
+    showBar();
+  }
+
+  void endGrab() {
+    app::logf("grab: put down %.2f m away, %.2f m wide, %.2f m above the eyes", settings_.distance, settings_.width,
+              settings_.height);
+    grab_ = -1;
+    settings_.clamp();
+    settings_.save(settingsPath_);
+    vr::VROverlay()->HideOverlay(laser_);
+    showBar();
+  }
+
+  void showLaser(screen::V3 from, screen::V3 to, screen::V3 eye) {
+    float len = screen::length(to - from);
+    if (len < 0.02f) return;
+    auto O = vr::VROverlay();
+    vr::HmdMatrix34_t m = screen::laserPose(from, to, eye);
+    // The strip's texture is 8 x 128; texel aspect stretches it to the ray's length at kLaserWidth wide.
+    O->SetOverlayTexelAspect(laser_, kLaserWidth * 128.0f / (8.0f * len));
+    O->SetOverlayTransformAbsolute(laser_, vr::TrackingUniverseStanding, &m);
+    O->ShowOverlay(laser_);
   }
 
   // The card's sound follows the card: on for a real one, off for the test picture or none.
@@ -495,6 +681,7 @@ class App {
     vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, &pose, 1);
     if (!pose.bPoseIsValid) return;
     anchor_ = pose.mDeviceToAbsoluteTracking;
+    screenXf_ = screen::screenPose(anchor_, settings_);
     placed_ = true;
     applyShape();
     app::logf("screen placed: %.2f m away, %.2f m wide, %.0f degrees, curvature %.3f", settings_.distance,
@@ -513,6 +700,8 @@ class App {
                                   f->range, &err);
     double convertMs = msSince(c0);
     auto arrived = f->arrived;
+    size_t bytes = f->len;
+    uint32_t w = f->mode.w, h = f->mode.h;
     capture_.box().release();
     if (!ok) {
       if (++badFrames_ % 60 == 1) app::logf("frame not shown: %s", dst ? err.c_str() : "no GPU memory");
@@ -521,7 +710,8 @@ class App {
     fx::Sharpen sharp = fx::sharpenFor(settings_.sharpen);
     vr::EVROverlayError e = gpu_.finish(screen_, sharp);
     if (e != vr::VROverlayError_None && ++badFrames_ % 60 == 1) app::logf("SetOverlayTexture: %d", int(e));
-    stats_.add(msSince(arrived), convertMs, sharp.on() && gpu_.canSharpen() ? gpu_.lastSharpenMs() : -1);
+    stats_.add(msSince(arrived), convertMs, bytes, sharp.on() && gpu_.canSharpen() ? gpu_.lastSharpenMs() : -1);
+    setTextureSize(w, h);
     if (!shownCard_.empty()) {
       shownCard_.clear();
       panelDirty_ = true;
@@ -562,7 +752,17 @@ class App {
     ui::Canvas c(1920, 1080);
     ui::drawCard(c, head, lines);
     gpu_.upload(screen_, c.rgba().data(), 1920, 1080);
+    setTextureSize(1920, 1080);
     panelDirty_ = true;
+  }
+
+  // A card sending 1280x1024 still makes a 16:9 screen: the texels are stretched instead of the screen changing shape.
+  void setTextureSize(uint32_t w, uint32_t h) {
+    if (w == texW_ && h == texH_) return;
+    texW_ = w;
+    texH_ = h;
+    vr::VROverlay()->SetOverlayTexelAspect(screen_, screen::texelAspect(w, h));
+    app::logf("screen: picture is %ux%u, shown at 16:9 (texel aspect %.3f)", w, h, screen::texelAspect(w, h));
   }
 
   void drawPanel() {
@@ -571,22 +771,22 @@ class App {
     st.screenShown = screenShown_;
     st.canSharpen = gpu_.canSharpen();
     st.sourceLabel = capture_.sourceLabel();
+    st.pictureLabel = capture_.pictureLabel();
     const cap::DeviceInfo* d = capture_.current();
     char b[256];
     switch (capture_.state()) {
       case State::Live:
         st.live = true;
         st.headline = "Live: " + (d ? d->name : std::string("?"));
-        // \\u00b7 (written with a backslash) is a middle dot. Escapes keep src/ plain ASCII, so no editor can mangle it.
-        snprintf(b, sizeof b, "%s  \u00b7  %s  \u00b7  %s", capture_.mode().text().c_str(),
-                 d ? cap::backendName(d->backend) : "",
+        snprintf(b, sizeof b, "%s%s%s%s%s", capture_.mode().text().c_str(), app::kDot,
+                 d ? cap::backendName(d->backend) : "", app::kDot,
                  d && d->backend != cap::Backend::Test ? audio_.status().c_str() : "no sound");
         st.detail = b;
-        snprintf(b, sizeof b, "%.0f fps on screen  \u00b7  %.0f ms inside FrameGrab  \u00b7  %.1f ms to unpack", stats_.fps,
-                 stats_.delay, stats_.convert);
+        snprintf(b, sizeof b, "%.0f fps on screen%s%.0f ms inside FrameGrab%s%.1f ms to unpack", stats_.fps, app::kDot,
+                 stats_.delay, app::kDot, stats_.convert);
         st.hint = b;
         if (stats_.sharpen >= 0) {
-          snprintf(b, sizeof b, "  \u00b7  %.1f ms to sharpen", stats_.sharpen);
+          snprintf(b, sizeof b, "%s%.1f ms to sharpen", app::kDot, stats_.sharpen);
           st.hint += b;
         }
         break;
@@ -626,8 +826,16 @@ class App {
   audio::Loop audio_;
   std::string audioFor_;
   Rolling stats_;
-  vr::VROverlayHandle_t screen_ = 0, room_ = 0, dash_ = 0, thumb_ = 0;
-  vr::HmdMatrix34_t anchor_{};
+  vr::VROverlayHandle_t screen_ = 0, room_ = 0, bar_ = 0, laser_ = 0, dash_ = 0, thumb_ = 0;
+  static constexpr float kLaserWidth = 0.006f;
+  vr::HmdMatrix34_t anchor_{};    // the head when the screen was last recentred (the lights circle it)
+  vr::HmdMatrix34_t screenXf_{};  // where the screen is now
+  uint32_t texW_ = 0, texH_ = 0;
+  input::Controllers hands_;
+  int hover_ = -1, grab_ = -1;    // which hand points at the bar, and which is carrying the screen
+  float grabDist_ = 0, grabOffX_ = 0, grabOffY_ = 0;
+  bool barLit_ = false, barStyled_ = false;
+  Clock::time_point lastInteract_ = Clock::now();
   bool placed_ = false, running_ = true, panelDirty_ = true, screenShown_ = true;
   std::string pressed_, shownCard_;
   uint64_t badFrames_ = 0;

@@ -139,30 +139,21 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
   text(c, st.detail, 114, 220, 27, false, -1, kW - 200.0);
   text(c, st.hint, 114, 256, 27, false, -1, kW - 200.0);
 
-  // Buttons. Laid out fresh every time so the labels can say what each does right now.
+  // Buttons, laid out fresh every time so the labels say what each does right now. Moving and sizing the screen is
+  // done on the screen itself (its grab bar), so only what can't be done there is here.
   buttons_.clear();
   const char* lights[] = {"Room view", "Lights dim", "Lights off"};
-  char size[48], dist[48];
-  snprintf(size, sizeof size, "%.0f\u00b0 wide", screen::degreesWide(s));
-  snprintf(dist, sizeof dist, "%.1f m away", s.distance);
   double y1 = 316, y2 = 446, y3 = 576, bh = 110, gap = 20, x0 = 40, full = kW - 80.0;
-  double w5 = (full - 4 * gap) / 5;
-  buttons_.push_back({"recenter", "Recenter", x0, y1, w5, bh});
-  buttons_.push_back({"smaller", "Smaller", x0 + (w5 + gap), y1, w5, bh});
-  buttons_.push_back({"bigger", "Bigger", x0 + 2 * (w5 + gap), y1, w5, bh});
-  buttons_.push_back({"closer", "Closer", x0 + 3 * (w5 + gap), y1, w5, bh});
-  buttons_.push_back({"farther", "Farther", x0 + 4 * (w5 + gap), y1, w5, bh});
-  buttons_.push_back({"curve", s.curved ? "Curved" : "Flat", x0, y2, w5, bh, s.curved});
-  buttons_.push_back({"lights", lights[s.lights], x0 + (w5 + gap), y2, w5, bh, s.lights > 0});
-  buttons_.push_back({"sharpen", st.canSharpen ? fx::sharpenName(s.sharpen) : "Unavailable", x0 + 2 * (w5 + gap), y2,
-                      w5, bh, st.canSharpen && s.sharpen > 0});
-  buttons_.push_back({"lower", "Lower", x0 + 3 * (w5 + gap), y2, w5, bh});
-  buttons_.push_back({"higher", "Higher", x0 + 4 * (w5 + gap), y2, w5, bh});
-  double wSrc = full * 0.5 - gap / 2, wSm = (full - wSrc - 2 * gap) / 2;
-  buttons_.push_back({"source", st.sourceLabel, x0, y3, wSrc, bh});
-  buttons_.push_back({"screen", st.screenShown ? "Hide screen" : "Show screen", x0 + wSrc + gap, y3, wSm, bh,
-                      !st.screenShown});
-  buttons_.push_back({"quit", "Quit", x0 + wSrc + gap + wSm + gap, y3, wSm, bh});
+  double w4 = (full - 3 * gap) / 4, w2 = (full - gap) / 2;
+  buttons_.push_back({"recenter", "Recenter", x0, y1, w4, bh});
+  buttons_.push_back({"curve", s.curved ? "Curved" : "Flat", x0 + (w4 + gap), y1, w4, bh, s.curved});
+  buttons_.push_back({"lights", lights[s.lights], x0 + 2 * (w4 + gap), y1, w4, bh, s.lights > 0});
+  buttons_.push_back({"sharpen", st.canSharpen ? fx::sharpenName(s.sharpen) : "Unavailable", x0 + 3 * (w4 + gap), y1,
+                      w4, bh, st.canSharpen && s.sharpen > 0});
+  buttons_.push_back({"picture", st.pictureLabel, x0, y2, w2, bh});
+  buttons_.push_back({"source", st.sourceLabel, x0 + w2 + gap, y2, w2, bh});
+  buttons_.push_back({"screen", st.screenShown ? "Hide screen" : "Show screen", x0, y3, w2, bh, !st.screenShown});
+  buttons_.push_back({"quit", "Quit", x0 + w2 + gap, y3, w2, bh});
 
   for (const Button& b : buttons_) {
     bool hot = b.id == hover_, down = b.id == pressed_;
@@ -177,9 +168,10 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
     cairo_stroke(c);
     rgb(c, down ? kBg : kText);
     double ty = b.y + b.h / 2 + 12;
-    if (b.id == "source") {
+    if (b.id == "source" || b.id == "picture") {
       rgb(c, down ? kBg : kDim);
-      text(c, "Picture from (press for next)", b.x + 28, b.y + 40, 22, false);
+      text(c, b.id == "source" ? "Picture from (press for next)" : "Picture (press for sharper or smoother)", b.x + 28,
+           b.y + 40, 22, false, -1, b.w - 56);
       rgb(c, down ? kBg : kText);
       text(c, b.label, b.x + 28, b.y + 82, 32, true, -1, b.w - 56);
     } else if (b.id == "sharpen") {
@@ -192,11 +184,12 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
       text(c, b.label, b.x + b.w / 2, ty, 32, true, 0, b.w - 24);
     }
   }
-  // At the bottom, what the size is now.
+  // How to move it, since that isn't a button.
   rgb(c, kDim);
-  text(c, std::string(size) + "   \u00b7   " + dist, kW / 2.0, kH - 22.0, 24, false, 0);
+  text(c, "Move the screen: point at the bar under it and hold the trigger.", kW / 2.0, kH - 46.0, 24, false, 0);
+  text(c, "While holding, the stick: up farther, down closer, right bigger, left smaller.", kW / 2.0, kH - 16.0, 24,
+       false, 0);
 }
-
 std::string Panel::hit(double x, double y) const {
   for (const Button& b : buttons_)
     if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b.id;
@@ -223,6 +216,37 @@ void drawCard(Canvas& cv, const std::string& headline, const std::vector<std::st
       text(c, w, W / 2, y, size, false, 0);
       y += size * 1.45;
     }
+}
+
+void drawGrabBar(Canvas& cv) {
+  cairo_t* c = cv.cr();
+  double W = cv.w(), H = cv.h();
+  cairo_set_operator(c, CAIRO_OPERATOR_CLEAR);
+  cairo_paint(c);
+  cairo_set_operator(c, CAIRO_OPERATOR_OVER);
+  // A pill in the middle third: the whole overlay can be pointed at, only this shows. White, so SetOverlayColor
+  // can make it grey or amber without a second texture.
+  double ph = H * 0.34, pw = W * 0.92;
+  rounded(c, (W - pw) / 2, (H - ph) / 2, pw, ph, ph / 2);
+  cairo_set_source_rgba(c, 1, 1, 1, 1);
+  cairo_fill(c);
+}
+
+void drawLaser(Canvas& cv) {
+  cairo_t* c = cv.cr();
+  double W = cv.w(), H = cv.h();
+  cairo_set_operator(c, CAIRO_OPERATOR_CLEAR);
+  cairo_paint(c);
+  cairo_set_operator(c, CAIRO_OPERATOR_OVER);
+  // Solid along its length, soft at the sides; the overlay's colour makes it amber.
+  cairo_pattern_t* g = cairo_pattern_create_linear(0, 0, W, 0);
+  cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, 0);
+  cairo_pattern_add_color_stop_rgba(g, 0.5, 1, 1, 1, 0.9);
+  cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0);
+  cairo_set_source(c, g);
+  cairo_rectangle(c, 0, 0, W, H);
+  cairo_fill(c);
+  cairo_pattern_destroy(g);
 }
 
 void drawIcon(Canvas& cv) {

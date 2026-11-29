@@ -247,6 +247,40 @@ void testPickMode() {
   check(m.h == 1440, "with a 1440 cap, 1440p is picked (%s)", m.text().c_str());
   std::vector<Mode> ntsc = {{PixelFormat::MJPEG, 1920, 1080, 59.94}, {PixelFormat::MJPEG, 1920, 1080, 30}};
   check(pickMode(ntsc).fps > 59, "59.94 counts as 60");
+
+  // My Warrky (MS2130, 345f:2130) on the Frame's USB 2 port, as it listed itself on 2026-11-29. FrameGrab first
+  // picked 1280x1024 (most pixels at 60) and the screen came out squashed.
+  std::vector<Mode> warrky;
+  auto mj = [&](uint32_t w, uint32_t h, std::initializer_list<double> rates) {
+    for (double r : rates) warrky.push_back({PixelFormat::MJPEG, w, h, r});
+  };
+  mj(1920, 1080, {50, 30, 25, 20, 10});
+  mj(1600, 1200, {50, 30, 25, 20, 10});
+  mj(1360, 768, {60, 50, 30, 20, 10});
+  mj(1280, 1024, {60, 50, 30, 20, 10});
+  mj(1280, 960, {60, 50, 30, 20, 10});
+  mj(1280, 720, {60, 50, 30, 20, 10});
+  mj(1024, 768, {60, 50, 30, 20, 10});
+  mj(720, 480, {60, 50, 30, 20, 10});
+  warrky.push_back({PixelFormat::YUYV, 1920, 1080, 10});
+  warrky.push_back({PixelFormat::YUYV, 1920, 1080, 5});
+  m = pickMode(warrky);
+  check(m.w == 1360 && m.h == 768 && m.fps == 60, "the Warrky's smooth 16:9 mode is picked, not 1280x1024 (%s)",
+        m.text().c_str());
+  auto ch = pictureChoices(warrky);
+  check(ch.size() == 3, "the Warrky gets three Picture choices (%zu)", ch.size());
+  if (ch.size() == 3) {
+    check(ch[1].w == 1920 && ch[1].fps == 50 && ch[1].fmt == PixelFormat::MJPEG, "second: sharpest at its best rate (%s)",
+          ch[1].text().c_str());
+    check(ch[2].w == 1920 && ch[2].fps == 30, "third: sharpest at 30 (%s)", ch[2].text().c_str());
+  }
+  check(Mode{PixelFormat::MJPEG, 1360, 768, 60}.wide() && !Mode{PixelFormat::MJPEG, 1280, 1024, 60}.wide(),
+        "1360x768 counts as 16:9, 1280x1024 doesn't");
+  check(Mode{PixelFormat::MJPEG, 1360, 768, 60}.key() == "1360x768 60 MJPEG", "a mode is saved as \"%s\"",
+        Mode{PixelFormat::MJPEG, 1360, 768, 60}.key().c_str());
+  auto two = pictureChoices({{PixelFormat::YUYV, 1920, 1080, 60}, {PixelFormat::YUYV, 1920, 1080, 30}});
+  check(two.size() == 2 && two[0].fps == 60 && two[1].fps == 30, "the test picture's choices are 60 then 30 (%zu)",
+        two.size());
 }
 
 // ---------------------------------------------------------------- UVC descriptors and payloads
@@ -406,6 +440,28 @@ void testScreen() {
   check(screen::curvature(s) == 0, "flat is curvature 0");
   check(std::fabs(screen::degreesWide(s) - 57.2f) < 0.6f, "2.4 m wide at 2.2 m is about 57 degrees (%.1f)",
         screen::degreesWide(s));
+
+  // A 1280x1024 picture is stretched back to 16:9, not shown squashed.
+  check(std::fabs(screen::texelAspect(1280, 1024) - (16.0f / 9.0f) / 1.25f) < 1e-4 &&
+            std::fabs(screen::texelAspect(1920, 1080) - 1) < 1e-4,
+        "texel aspect makes any picture 16:9 (%.3f for 1280x1024)", screen::texelAspect(1280, 1024));
+
+  // Carrying the screen: wherever the bar goes, the screen sits above it, upright, facing the eye.
+  screen::Settings c2;
+  screen::V3 eye{0.3f, 1.65f, 0.4f};
+  for (screen::V3 bar : {screen::V3{-2, 1.2f, 0.4f}, screen::V3{0.3f, 2.8f, -1.5f}, screen::V3{1.5f, 0.4f, 1.9f}}) {
+    vr::HmdMatrix34_t sp = screen::carriedPose(bar, eye, c2);
+    screen::V3 x = screen::axis(sp, 0), y = screen::axis(sp, 1), z = screen::axis(sp, 2), p = screen::position(sp);
+    screen::V3 toEye = screen::normalize(eye - p);
+    vr::HmdMatrix34_t bp = screen::barPose(sp, c2);
+    check(std::fabs(x.y) < 1e-4 && screen::dot(z, toEye) > 0.9999f && y.y > 0 &&
+              screen::length(screen::position(bp) - bar) < 2e-3,
+          "carried to (%.1f %.1f %.1f): upright, facing the eye, bar where the hand put it", bar.x, bar.y, bar.z);
+  }
+  // The laser strip runs from the controller to the bar and faces the eye.
+  vr::HmdMatrix34_t lp = screen::laserPose({0, 1, 0}, {0, 1, -2}, {0, 1.6f, 0.2f});
+  check(std::fabs(screen::axis(lp, 1).z + 1) < 1e-4 && std::fabs(screen::position(lp).z + 1) < 1e-4,
+        "the laser runs along the ray, centred on it");
 
   std::string path = "/tmp/framegrab-test-settings.txt";
   screen::Settings a;

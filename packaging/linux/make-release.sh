@@ -14,7 +14,7 @@ NAME=FrameGrab-$VERSION-linux-arm64.tar.gz
 rm -rf "$OUT"
 mkdir -p "$STAGE"
 cp "$DIST/framegrab" "$DIST/framegrab.png" "$STAGE/"
-cp -R "$DIST/fonts" "$STAGE/"
+cp -R "$DIST/fonts" "$DIST/input" "$STAGE/"
 cp "$ROOT/LICENSE" "$STAGE/"
 # The notices, with the full licence texts of what's built in, taken from the sources that were built.
 {

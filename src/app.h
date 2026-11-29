@@ -8,6 +8,8 @@ namespace app {
 constexpr const char* kName = "FrameGrab";
 constexpr const char* kKey = "framegrab";  // overlay keys, file names, the data folder
 constexpr const char* kVersion = FRAMEGRAB_VERSION;
+// The separator in status lines, a middle dot with spaces. Kept here so other files needn't spell the character.
+constexpr const char* kDot = "  \u00b7  ";
 
 // The folder the program is in (fonts and the action manifest are next to it).
 std::string exeDir();

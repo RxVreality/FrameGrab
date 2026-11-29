@@ -8,6 +8,7 @@
       "binary_path_linux_arm": "@APP@/framegrab",
       "arguments": "--open",
       "is_dashboard_overlay": true,
+      "action_manifest_path": "@APP@/input/actions.json",
       "image_path": "@APP@/framegrab.png",
       "show_overlay_in_quicklaunch": true,
       "strings": {

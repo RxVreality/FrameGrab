@@ -47,6 +47,7 @@ sh "$WORK/unpack/FrameGrab/install.sh" --no-usb </dev/null
 expect "install.sh finishes without an error" "[ $? -eq 0 ]"
 expect "the program is installed and can run" "[ -x '$APP/framegrab' ] && '$APP/framegrab' --version | grep -q FrameGrab"
 expect "the fonts are installed" "[ -f '$APP/fonts/Barlow-Regular.ttf' ] && [ -f '$APP/fonts/Barlow-SemiBold.ttf' ]"
+expect "the controller bindings are installed and named in the manifest" "[ -f '$APP/input/actions.json' ] && [ -f '$APP/input/bindings_frame_controller.json' ] && grep -q '$APP/input/actions.json' '$APP/framegrab.vrmanifest'"
 expect "the + menu entry is installed" "grep -q 'Exec=$APP/open-framegrab.sh' '$HOME/.local/share/applications/framegrab.desktop'"
 expect "no placeholder is left in the manifest" "! grep -q '@APP@' '$APP/framegrab.vrmanifest'"
 expect "the manifest was added to SteamVR" "grep -q 'AddApplicationManifest $APP/framegrab.vrmanifest' '$FAKE_STEAMVR_LOG'"

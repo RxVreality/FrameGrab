@@ -59,11 +59,12 @@ add_library(core STATIC ${CORE_SRC})
 target_link_libraries(core PUBLIC ${DEPS}/lib/libturbojpeg.a ${DEPS}/lib/libusb-1.0.a ${CAIRO_LIBRARIES}
                       ${FREETYPE_LIBRARIES} Threads::Threads)
 
-add_executable(framegrab src/main.cpp src/vkupload.cpp src/vksharpen.cpp src/audio.cpp)
+add_executable(framegrab src/main.cpp src/vkupload.cpp src/vksharpen.cpp src/audio.cpp src/input.cpp)
 target_link_libraries(framegrab PRIVATE core openvr_api ${VULKAN_LIBRARIES} ${CMAKE_DL_LIBS})
 add_dependencies(framegrab shaders)
 add_custom_command(TARGET framegrab POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/third_party/fonts/Barlow ${CMAKE_SOURCE_DIR}/dist/fonts
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/input ${CMAKE_SOURCE_DIR}/dist/input
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/third_party/openvr/bin/linuxarm64/libopenvr_api.so ${CMAKE_SOURCE_DIR}/dist/
   COMMAND $<TARGET_FILE:framegrab> --write-icon ${CMAKE_SOURCE_DIR}/dist/framegrab.png
   VERBATIM)

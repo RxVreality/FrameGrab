@@ -57,7 +57,7 @@ constexpr uint64_t kDash = 1, kThumb = 2, kFirstOther = 3;
 
 struct Overlay {
   std::string key;
-  float width = 0, curvature = 0, alpha = 1;
+  float width = 0, curvature = 0, alpha = 1, texel = 1, color[3] = {1, 1, 1};
   bool shown = false, placed = false;
   vr::HmdMatrix34_t xf{};
   uint32_t texW = 0, texH = 0;
@@ -73,9 +73,24 @@ struct World {
   uint64_t next = kFirstOther;
   std::string wantShot;  // overlay key whose next texture gets saved under shotName
   std::string shotName;
-  std::string addedManifest, removedManifest;
+  // The right controller, as the scenario holds it.
+  std::string actionManifest;
+  std::map<std::string, uint64_t> inputHandles;
+  bool handValid = false, grab = false;
+  float stickX = 0, stickY = 0;
+  vr::HmdMatrix34_t aim{};
+  int32_t priority = -1;
+  int haptics = 0;
   std::map<std::string, double> edges;  // saved test-picture shots: how strong their edges are (see saveTexture)
 } g;
+
+constexpr uint64_t kLeftHand = 1, kRightHand = 2;
+
+uint64_t inputHandle(const std::string& name) {
+  uint64_t& h = g.inputHandles[name];
+  if (!h) h = 100 + g.inputHandles.size();
+  return h;
+}
 
 std::thread g_scenario;
 
@@ -110,7 +125,7 @@ size_t slotOf(R (C::*f)(A...)) {
 }
 #define FILL(iface, cls, method, fn) iface.table[slotOf(&vr::cls::method)] = reinterpret_cast<void*>(fn)
 
-Interface g_system, g_overlay, g_apps, g_other;
+Interface g_system, g_overlay, g_apps, g_input, g_other;
 
 // ---------------------------------------------------------------- IVRSystem
 void sysPoses(void*, vr::ETrackingUniverseOrigin, float, vr::TrackedDevicePose_t* poses, uint32_t count) {
@@ -192,6 +207,45 @@ vr::EVROverlayError ovXf(void*, vr::VROverlayHandle_t h, vr::ETrackingUniverseOr
   g.overlays[h].xf = *m;
   g.overlays[h].placed = true;
   return vr::VROverlayError_None;
+}
+vr::EVROverlayError ovTexel(void*, vr::VROverlayHandle_t h, float a) {
+  std::lock_guard<std::mutex> lock(g.m);
+  g.overlays[h].texel = a;
+  return vr::VROverlayError_None;
+}
+vr::EVROverlayError ovColor(void*, vr::VROverlayHandle_t h, float r, float gr, float b) {
+  std::lock_guard<std::mutex> lock(g.m);
+  Overlay& o = g.overlays[h];
+  o.color[0] = r, o.color[1] = gr, o.color[2] = b;
+  return vr::VROverlayError_None;
+}
+// Ray against a flat overlay: its quad is width wide and width * texH / texW / texel tall, in its own XY plane.
+bool ovIntersect(void*, vr::VROverlayHandle_t h, const vr::VROverlayIntersectionParams_t* p,
+                 vr::VROverlayIntersectionResults_t* res) {
+  Overlay o;
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    o = g.overlays[h];
+  }
+  if (!o.shown || !o.placed || !o.texW || o.curvature != 0) return false;
+  const float* s = p->vSource.v;
+  const float* d = p->vDirection.v;
+  float rel[3] = {s[0] - o.xf.m[0][3], s[1] - o.xf.m[1][3], s[2] - o.xf.m[2][3]};
+  float ls[3], ld[3];
+  for (int c = 0; c < 3; ++c) {
+    ls[c] = rel[0] * o.xf.m[0][c] + rel[1] * o.xf.m[1][c] + rel[2] * o.xf.m[2][c];
+    ld[c] = d[0] * o.xf.m[0][c] + d[1] * o.xf.m[1][c] + d[2] * o.xf.m[2][c];
+  }
+  if (std::fabs(ld[2]) < 1e-6f) return false;
+  float t = -ls[2] / ld[2];
+  if (t <= 0) return false;
+  float x = ls[0] + ld[0] * t, y = ls[1] + ld[1] * t;
+  float hgt = o.width * float(o.texH) / float(o.texW) / o.texel;
+  if (std::fabs(x) > o.width / 2 || std::fabs(y) > hgt / 2) return false;
+  float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+  for (int c = 0; c < 3; ++c) res->vPoint.v[c] = s[c] + d[c] * t;
+  res->fDistance = t * len;
+  return true;
 }
 bool ovDashVisible(void*) {
   std::lock_guard<std::mutex> lock(g.m);
@@ -351,6 +405,72 @@ vr::EVRApplicationError appRemove(void*, const char* path) {
 }
 const char* appErrorName(void*, vr::EVRApplicationError) { return "VRApplicationError_None"; }
 
+// ---------------------------------------------------------------- IVRInput: one right controller
+vr::EVRInputError inManifest(void*, const char* path) {
+  std::lock_guard<std::mutex> lock(g.m);
+  g.actionManifest = path;
+  FILE* f = fopen(path, "r");
+  if (!f) {
+    say("FAIL the action manifest %s isn't there", path);
+    ++g_failures;
+    return vr::VRInputError_MismatchedActionManifest;
+  }
+  fclose(f);
+  return vr::VRInputError_None;
+}
+vr::EVRInputError inHandle(void*, const char* name, uint64_t* h) {
+  std::lock_guard<std::mutex> lock(g.m);
+  *h = inputHandle(name);
+  return vr::VRInputError_None;
+}
+vr::EVRInputError inSource(void*, const char* name, vr::VRInputValueHandle_t* h) {
+  *h = !strcmp(name, "/user/hand/left") ? kLeftHand : (!strcmp(name, "/user/hand/right") ? kRightHand : 0);
+  return vr::VRInputError_None;
+}
+vr::EVRInputError inUpdate(void*, vr::VRActiveActionSet_t* sets, uint32_t, uint32_t n) {
+  std::lock_guard<std::mutex> lock(g.m);
+  if (n) g.priority = sets[0].nPriority;
+  return vr::VRInputError_None;
+}
+vr::EVRInputError inDigital(void*, vr::VRActionHandle_t a, vr::InputDigitalActionData_t* d, uint32_t,
+                            vr::VRInputValueHandle_t src) {
+  std::lock_guard<std::mutex> lock(g.m);
+  memset(d, 0, sizeof *d);
+  if (a == inputHandle("/actions/framegrab/in/grab") && src == kRightHand && g.handValid) {
+    d->bActive = true;
+    d->bState = g.grab;
+  }
+  return vr::VRInputError_None;
+}
+vr::EVRInputError inAnalog(void*, vr::VRActionHandle_t a, vr::InputAnalogActionData_t* d, uint32_t,
+                           vr::VRInputValueHandle_t src) {
+  std::lock_guard<std::mutex> lock(g.m);
+  memset(d, 0, sizeof *d);
+  if (a == inputHandle("/actions/framegrab/in/stick") && src == kRightHand && g.handValid) {
+    d->bActive = true;
+    d->x = g.stickX;
+    d->y = g.stickY;
+  }
+  return vr::VRInputError_None;
+}
+vr::EVRInputError inPose(void*, vr::VRActionHandle_t a, vr::ETrackingUniverseOrigin, vr::InputPoseActionData_t* d,
+                         uint32_t, vr::VRInputValueHandle_t src) {
+  std::lock_guard<std::mutex> lock(g.m);
+  memset(d, 0, sizeof *d);
+  if (a == inputHandle("/actions/framegrab/in/aim") && src == kRightHand && g.handValid) {
+    d->bActive = true;
+    d->pose.bPoseIsValid = true;
+    d->pose.bDeviceIsConnected = true;
+    d->pose.mDeviceToAbsoluteTracking = g.aim;
+  }
+  return vr::VRInputError_None;
+}
+vr::EVRInputError inHaptic(void*, vr::VRActionHandle_t, float, float, float, float, vr::VRInputValueHandle_t) {
+  std::lock_guard<std::mutex> lock(g.m);
+  ++g.haptics;
+  return vr::VRInputError_None;
+}
+
 void fillInterfaces() {
   FILL(g_system, IVRSystem, GetDeviceToAbsoluteTrackingPose, sysPoses);
   FILL(g_system, IVRSystem, PollNextEvent, sysPollEvent);
@@ -368,6 +488,18 @@ void fillInterfaces() {
   FILL(g_overlay, IVROverlay, ShowDashboard, ovShowDashboard);
   FILL(g_overlay, IVROverlay, PollNextOverlayEvent, ovPollEvent);
   FILL(g_overlay, IVROverlay, SetOverlayTexture, ovTexture);
+  FILL(g_overlay, IVROverlay, SetOverlayTexelAspect, ovTexel);
+  FILL(g_overlay, IVROverlay, SetOverlayColor, ovColor);
+  FILL(g_overlay, IVROverlay, ComputeOverlayIntersection, ovIntersect);
+  FILL(g_input, IVRInput, SetActionManifestPath, inManifest);
+  FILL(g_input, IVRInput, GetActionSetHandle, inHandle);
+  FILL(g_input, IVRInput, GetActionHandle, inHandle);
+  FILL(g_input, IVRInput, GetInputSourceHandle, inSource);
+  FILL(g_input, IVRInput, UpdateActionState, inUpdate);
+  FILL(g_input, IVRInput, GetDigitalActionData, inDigital);
+  FILL(g_input, IVRInput, GetAnalogActionData, inAnalog);
+  FILL(g_input, IVRInput, GetPoseActionDataForNextFrame, inPose);
+  FILL(g_input, IVRInput, TriggerHapticVibrationAction, inHaptic);
   FILL(g_apps, IVRApplications, AddApplicationManifest, appAdd);
   FILL(g_apps, IVRApplications, RemoveApplicationManifest, appRemove);
   FILL(g_apps, IVRApplications, GetApplicationsErrorNameFromEnum, appErrorName);
@@ -414,33 +546,69 @@ void click(double x, double y) {
   }
 }
 
-// Middles of the panel's buttons (src/panel.cpp lays them out on a 1200 x 760 panel). Rows 1 and 2 have five each:
-// Recenter, Smaller, Bigger, Closer, Farther; Curved, Lights, Sharpen, Lower, Higher.
-constexpr double kRow1 = 316 + 55, kRow2 = 446 + 55, kRow3 = 576 + 55;
-double col5(int i) { return 40 + i * ((1120 - 80) / 5.0 + 20) + (1120 - 80) / 10.0; }
+// Middles of the panel's buttons (src/panel.cpp lays them out on a 1200 x 760 panel). Row 1: Recenter, Curved,
+// Lights, Sharpen. Row 2: Picture, Source.
+constexpr double kRow1 = 316 + 55, kRow2 = 446 + 55;  // row 3 (Hide, Quit) isn't pressed here
+double col4(int i) { return 40 + i * ((1120 - 60) / 4.0 + 20) + (1120 - 60) / 8.0; }
+double col2(int i) { return 40 + i * ((1120 - 20) / 2.0 + 20) + (1120 - 20) / 4.0; }
+
+int uploadsOf(const char* key) {
+  std::lock_guard<std::mutex> lock(g.m);
+  Overlay* o = byKey(key);
+  return o ? o->uploads : 0;
+}
+
+double fpsOver(int ms) {
+  int a = uploadsOf("framegrab.screen");
+  wait(ms);
+  return (uploadsOf("framegrab.screen") - a) * 1000.0 / ms;
+}
+
+struct P3 {
+  float x, y, z;
+};
+P3 pos(const vr::HmdMatrix34_t& m) { return {m.m[0][3], m.m[1][3], m.m[2][3]}; }
+float dist(P3 a, P3 b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) + (a.z - b.z) * (a.z - b.z)); }
+
+// The right controller at p, pointing at t (its -Z towards t), upright.
+void aimAt(P3 p, P3 t) {
+  float z[3] = {p.x - t.x, p.y - t.y, p.z - t.z};
+  float l = std::sqrt(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
+  for (float& v : z) v /= l;
+  float x[3] = {z[2], 0, -z[0]};  // up x z
+  float lx = std::sqrt(x[0] * x[0] + x[2] * x[2]);
+  x[0] /= lx, x[2] /= lx;
+  float y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]};
+  std::lock_guard<std::mutex> lock(g.m);
+  for (int r = 0; r < 3; ++r) g.aim.m[r][0] = x[r], g.aim.m[r][1] = y[r], g.aim.m[r][2] = z[r];
+  g.aim.m[0][3] = p.x, g.aim.m[1][3] = p.y, g.aim.m[2][3] = p.z;
+  g.handValid = true;
+}
 
 void scenarioScreen() {
+  const P3 eye{0.3f, 1.65f, 0.4f};  // sysPoses: standing here, looking down -X
   bool placed = waitFor(8000, [] {
     Overlay* s = byKey("framegrab.screen");
     return s && s->placed && s->uploads > 0;
   });
   check(placed, "the screen was placed and given a picture");
-  float width0 = 0, dist = 0, side = 0, ahead = 0;
   {
     std::lock_guard<std::mutex> lock(g.m);
     if (Overlay* s = byKey("framegrab.screen")) {
-      width0 = s->width;
-      // The head looks down -X from (0.3, 1.65, 0.4): the screen should be straight down -X from there.
-      ahead = 0.3f - s->xf.m[0][3];
-      side = std::fabs(s->xf.m[2][3] - 0.4f);
-      dist = ahead;
+      float ahead = 0.3f - s->xf.m[0][3], side = std::fabs(s->xf.m[2][3] - 0.4f);
       check(s->shown, "the screen is shown");
       check(s->texW == 1920 && s->texH == 1080, "with no capture card it shows a 1920x1080 message", s->texW);
       check(s->curvature > 0.05f && s->curvature < 0.5f, "it's curved by default", s->curvature);
       check(std::fabs(s->xf.m[1][3] - 1.65f) < 0.01f, "at eye height", s->xf.m[1][3]);
+      check(ahead > 1.0f && ahead < 4.0f && side < 0.01f, "straight ahead of where the head looks", ahead);
+      check(std::fabs(s->texel - 1) < 1e-4f, "a 1920x1080 picture needs no stretching", s->texel);
     }
+    Overlay* b = byKey("framegrab.bar");
+    Overlay* s = byKey("framegrab.screen");
+    check(b && b->shown && b->placed && s && b->xf.m[1][3] < s->xf.m[1][3] - s->width * 9 / 16 / 2,
+          "the grab bar sits under the screen", b ? b->xf.m[1][3] : -1);
+    check(b && b->alpha < 0.6f, "and is faint while nothing points at it", b ? b->alpha : -1);
   }
-  check(dist > 1.0f && dist < 4.0f && side < 0.01f, "straight ahead of where the head looks", dist);
   shoot("framegrab.screen", "screen-no-card");
 
   {
@@ -450,26 +618,13 @@ void scenarioScreen() {
   wait(400);
   shoot("framegrab.dashboard", "panel-no-card");
 
-  // The source button, bottom left: the test picture.
-  click(315, kRow3);
+  // Source: the test picture.
+  click(col2(1), kRow2);
   bool frames = waitFor(8000, [] {
     Overlay* s = byKey("framegrab.screen");
     return s && s->uploads > 10;
   });
   check(frames, "after the source button, frames reach the screen");
-  auto fpsOver = [](int ms) {
-    int before = 0, after = 0;
-    {
-      std::lock_guard<std::mutex> lock(g.m);
-      before = byKey("framegrab.screen")->uploads;
-    }
-    wait(ms);
-    {
-      std::lock_guard<std::mutex> lock(g.m);
-      after = byKey("framegrab.screen")->uploads;
-    }
-    return (after - before) * 1000.0 / ms;
-  };
   // A saved shot's edge number is written after the shot is taken, so wait for it.
   auto edgesOf = [](const std::string& name) {
     waitFor(5000, [&] { return g.edges.count(name) > 0; });
@@ -484,9 +639,9 @@ void scenarioScreen() {
   wait(1200);  // let the panel's numbers come in
   shoot("framegrab.dashboard", "panel-test-picture");
   say("(with Medium sharpening on this machine's software GPU: %.1f frames a second)", fpsOver(1000));
-  click(col5(2), kRow2);  // Sharpen: Strong
+  click(col4(3), kRow1);  // Sharpen: Strong
   wait(300);
-  click(col5(2), kRow2);  // Sharpen: Off
+  click(col4(3), kRow1);  // Sharpen: Off
   wait(500);
   shoot("framegrab.screen", "screen-test-picture-sharpen-off");
   double plain = edgesOf("screen-test-picture-sharpen-off");
@@ -496,16 +651,18 @@ void scenarioScreen() {
   double fps = fpsOver(3000);
   check(fps > 50 && fps < 70, "with sharpening off, the test picture runs at about 60 frames a second", fps);
 
-  click(col5(2), kRow1);  // Bigger
-  wait(300);
-  float width1 = 0;
-  {
-    std::lock_guard<std::mutex> lock(g.m);
-    width1 = byKey("framegrab.screen")->width;
-  }
-  check(std::fabs(width1 - width0 / 0.85f) < 0.01f, "Bigger makes the screen wider", width1);
+  // Picture: the next choice is 30 fps, then back to 60.
+  click(col2(0), kRow2);
+  wait(1500);
+  fps = fpsOver(2000);
+  check(fps > 25 && fps < 35, "Picture switches the test picture to 30 frames a second", fps);
+  shoot("framegrab.dashboard", "panel-picture-30");
+  click(col2(0), kRow2);
+  wait(1500);
+  fps = fpsOver(2000);
+  check(fps > 50 && fps < 70, "and again goes back to 60", fps);
 
-  click(col5(1), kRow2);  // Lights
+  click(col4(2), kRow1);  // Lights
   wait(300);
   {
     std::lock_guard<std::mutex> lock(g.m);
@@ -514,20 +671,114 @@ void scenarioScreen() {
     check(r && std::fabs(r->curvature - 1.0f) < 1e-4f && r->width > 40, "with a closed cylinder all round",
           r ? r->width : -1);
   }
-  click(col5(1), kRow2);  // Lights again: off
+  click(col4(2), kRow1);  // Lights again: off
   wait(300);
   {
     std::lock_guard<std::mutex> lock(g.m);
     Overlay* r = byKey("framegrab.room");
     check(r && r->shown && std::fabs(r->alpha - 1.0f) < 0.01f, "again turns the lights off", r ? r->alpha : -1);
   }
-  click(col5(0), kRow2);  // Curved -> Flat
+  click(col4(1), kRow1);  // Curved -> Flat
   wait(300);
   {
     std::lock_guard<std::mutex> lock(g.m);
     check(byKey("framegrab.screen")->curvature == 0, "Curved switches to flat");
   }
   shoot("framegrab.dashboard", "panel-after-clicks");
+
+  // ---- Carrying the screen by its bar, with the dashboard shut.
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    g.dashboardVisible = false;
+  }
+  P3 barMid, screen0;
+  float width0 = 0;
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    barMid = pos(byKey("framegrab.bar")->xf);
+    screen0 = pos(byKey("framegrab.screen")->xf);
+    width0 = byKey("framegrab.screen")->width;
+  }
+  const P3 hand{0.3f, 1.25f, 0.55f};
+  P3 target{barMid.x, barMid.y, barMid.z - 0.05f};  // a little off the middle: the screen mustn't jump to the ray
+  aimAt(hand, target);
+  wait(400);
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    Overlay* b = byKey("framegrab.bar");
+    Overlay* l = byKey("framegrab.laser");
+    check(b->alpha > 0.99f && b->color[0] > 0.95f && b->color[2] < 0.3f, "pointing at the bar lights it amber", b->alpha);
+    check(l && l->shown, "and shows the pointer");
+    check(g.priority == vr::k_nActionSetOverlayGlobalPriorityMin, "and the trigger and stick are FrameGrab's alone");
+    check(g.haptics > 0, "with a buzz", g.haptics);
+  }
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    g.grab = true;
+  }
+  wait(200);
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    P3 s = pos(byKey("framegrab.screen")->xf);
+    check(dist(s, screen0) < 0.02f, "picking it up doesn't make it jump", dist(s, screen0));
+  }
+  // Swing the controller 20 degrees to the right (the head looks down -X, so right is -Z).
+  P3 dir{target.x - hand.x, target.y - hand.y, target.z - hand.z};
+  for (int i = 1; i <= 10; ++i) {
+    float a = -0.349f * i / 10, c = std::cos(a), s = std::sin(a);
+    P3 d{dir.x * c + dir.z * s, dir.y, -dir.x * s + dir.z * c};
+    aimAt(hand, {hand.x + d.x, hand.y + d.y, hand.z + d.z});
+    wait(40);
+  }
+  wait(200);
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    Overlay* s = byKey("framegrab.screen");
+    P3 p = pos(s->xf);
+    float facing = (s->xf.m[0][2] * (eye.x - p.x) + s->xf.m[1][2] * (eye.y - p.y) + s->xf.m[2][2] * (eye.z - p.z)) /
+                   dist(eye, p);
+    check(p.z < screen0.z - 0.4f, "swinging right carries the screen right", screen0.z - p.z);
+    check(facing > 0.999f && std::fabs(s->xf.m[1][0]) < 1e-3f, "still upright and facing the eye", facing);
+  }
+  float d0 = 0;
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    d0 = dist(pos(byKey("framegrab.screen")->xf), eye);
+    g.stickY = 1;
+  }
+  wait(1000);
+  float d1 = 0;
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    g.stickY = 0;
+    d1 = dist(pos(byKey("framegrab.screen")->xf), eye);
+    check(d1 > d0 * 1.3f, "stick up pushes it farther away", d1 / d0);
+    check(byKey("framegrab.screen")->curvature == 0, "and flat stays flat");
+    g.stickX = 1;
+  }
+  wait(800);
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    g.stickX = 0;
+    float w1 = byKey("framegrab.screen")->width;
+    check(w1 > width0 * 1.3f, "stick right makes it bigger", w1 / width0);
+    g.grab = false;
+  }
+  wait(300);
+  P3 dropped;
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    dropped = pos(byKey("framegrab.screen")->xf);
+    g.handValid = false;  // the controller is put down
+  }
+  wait(400);
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    check(dist(pos(byKey("framegrab.screen")->xf), dropped) < 1e-3f, "let go, it stays where it was put");
+    check(!byKey("framegrab.laser")->shown, "the pointer goes away");
+    check(byKey("framegrab.bar")->alpha < 0.6f, "the bar goes faint again");
+    check(g.priority == 0, "and the controls go back to everything else", g.priority);
+  }
 
   {
     std::lock_guard<std::mutex> lock(g.m);
@@ -557,6 +808,7 @@ class ClientCore {
     if (!strncmp(name, "IVRSystem_", 10)) return &g_system;
     if (!strncmp(name, "IVROverlay_", 11)) return &g_overlay;
     if (!strncmp(name, "IVRApplications_", 16)) return &g_apps;
+    if (!strncmp(name, "IVRInput_", 9)) return &g_input;
     return &g_other;
   }
   virtual bool BIsHmdPresent() { return true; }
