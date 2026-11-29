@@ -46,6 +46,7 @@ expect "the fonts are installed" "[ -f '$APP/fonts/Barlow-Regular.ttf' ] && [ -f
 expect "the + menu entry is installed" "grep -q 'Exec=$APP/open-framegrab.sh' '$HOME/.local/share/applications/framegrab.desktop'"
 expect "it asked Steam to add the library shortcut, running open-framegrab.sh" "grep -q 'AddShortcut' '$OUT/steam.log' && grep -q '$APP/open-framegrab.sh' '$OUT/steam.log'"
 expect "and to give it a 1080p window" "grep -q 'SetAppResolutionOverride(3123456789, \"1920x1080\")' '$OUT/steam.log'"
+expect "and to give it its icon and its four library pictures" "grep -q 'SetShortcutIcon(3123456789, \"$APP/framegrab.png\")' '$OUT/steam.log' && [ \$(grep -c 'SetCustomArtworkForApp(3123456789, ' '$OUT/steam.log') -eq 4 ]"
 expect "and says it's in the library" "grep -q 'in your Steam library' '$OUT/install.txt'"
 
 echo "--- probe with no card"

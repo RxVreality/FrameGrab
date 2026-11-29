@@ -66,6 +66,5 @@ class Layer {
 
 // The screen's own message when there's no picture: a headline and a few lines under it.
 void drawCard(Canvas& c, const std::string& headline, const std::vector<std::string>& lines);
-void drawIcon(Canvas& c);
 
 }  // namespace ui

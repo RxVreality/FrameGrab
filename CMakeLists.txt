@@ -73,7 +73,7 @@ add_dependencies(framegrab shaders)
 target_link_libraries(framegrab PRIVATE core motion ${SDL2_LIBRARIES} ${VULKAN_LIBRARIES} ${CMAKE_DL_LIBS})
 add_custom_command(TARGET framegrab POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/third_party/fonts/Barlow ${CMAKE_SOURCE_DIR}/dist/fonts
-  COMMAND $<TARGET_FILE:framegrab> --write-icon ${CMAKE_SOURCE_DIR}/dist/framegrab.png
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/packaging/art/icon.png ${CMAKE_SOURCE_DIR}/dist/framegrab.png
   VERBATIM)
 
 # Offline tests: no window, no capture card.

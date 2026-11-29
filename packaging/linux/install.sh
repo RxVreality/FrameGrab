@@ -54,8 +54,8 @@ put uninstall.sh 755
 put framegrab.png 644
 put LICENSE 644
 put THIRD_PARTY_NOTICES.md 644
-rm -rf "$APP/fonts"
-cp -R "$HERE/fonts" "$APP/"
+rm -rf "$APP/fonts" "$APP/art"
+cp -R "$HERE/fonts" "$HERE/art" "$APP/"
 
 sed "s|@APP@|$APP|g" "$HERE/framegrab.desktop.in" > "$LAUNCHER.new"
 chmod 644 "$LAUNCHER.new"
@@ -67,6 +67,9 @@ if [ "$STEAM" = 1 ]; then
     echo "It's in your Steam library as \"$NAME\"."
     # The window gamescope gives it: 1080p, not its default 720p.
     env -u LD_LIBRARY_PATH python3 -I "$APP/steam-shortcut.py" resolution "$APPID" 1920x1080 >/dev/null 2>&1 || true
+    # Its icon and library pictures (a hand lifting a screen by its top edge), so it isn't a blank tile.
+    env -u LD_LIBRARY_PATH python3 -I "$APP/steam-shortcut.py" art "$APPID" "$APP/framegrab.png" "$APP/art" \
+      >/dev/null 2>&1 || echo "Steam didn't take FrameGrab's library pictures (it still works without them)."
     # 120 Hz for this one app, so a 60 fps console shows every frame exactly twice (no judder), and SteamVR's motion
     # smoothing off (it would invent frames in a video).
     VRCMD=/opt/steamvr/bin/linuxarm64/vrcmd

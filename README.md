@@ -82,7 +82,8 @@ tar xzf FrameGrab-*-linux-arm64.tar.gz
 sh FrameGrab/install.sh
 ```
 
-It adds **FrameGrab** to your Steam library (through Steam's own debugging port, `steam-shortcut.py`). On a Steam
+It adds **FrameGrab** to your Steam library (through Steam's own debugging port, `steam-shortcut.py`), with its icon
+and library pictures: a hand lifting a screen by its top edge (`packaging/art`, drawn by `make_art.py`). On a Steam
 Frame nothing else is needed: SteamOS already lets you use USB devices. (Elsewhere, `allow-usb.sh` adds one udev rule
 for USB video devices and asks SteamOS updates to keep it.)
 

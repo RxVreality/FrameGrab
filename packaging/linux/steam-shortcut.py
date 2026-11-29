@@ -8,7 +8,9 @@ screen, with theater mode, distance and curvature, which is the whole point.
   steam-shortcut.py add <name> <exe> <start dir>   prints the shortcut's appid; finds an existing one by its exe or
                                                     name instead of making a second
   steam-shortcut.py resolution <appid> <WxH>        the size gamescope gives the window (its default is 1280x720)
-  steam-shortcut.py remove <name>                   takes the shortcut out of the library
+  steam-shortcut.py art <appid> <icon> <folder>     its icon, and the library pictures in the folder (capsule.png,
+                                                    wide.png, hero.png, logo.png)
+  steam-shortcut.py remove <name>                   takes the shortcut out of the library, pictures too
 Exit code 2: Steam isn't reachable.
 """
 import base64
@@ -20,6 +22,11 @@ import sys
 import urllib.request
 
 PORT = int(os.environ.get("STEAM_CEF_PORT", "8080"))
+
+
+# Steam's kinds of library picture (SetCustomArtworkForApp): the tall capsule, the banner behind a game's page, the
+# name drawn on that banner, and the wide capsule.
+ART = ((0, "capsule.png"), (1, "hero.png"), (2, "logo.png"), (3, "wide.png"))
 
 
 class Unreachable(Exception):
@@ -139,11 +146,24 @@ def main(argv):
     if len(argv) >= 4 and argv[1] == "resolution":
         evaluate("SteamClient.Apps.SetAppResolutionOverride(%d, %s)" % (int(argv[2]), json.dumps(argv[3])))
         return 0
+    if len(argv) >= 5 and argv[1] == "art":
+        appid, icon, folder = int(argv[2]), argv[3], argv[4]
+        evaluate("SteamClient.Apps.SetShortcutIcon(%d, %s)" % (appid, json.dumps(icon)))
+        for kind, name in ART:
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    data = base64.b64encode(f.read()).decode()
+                evaluate("SteamClient.Apps.SetCustomArtworkForApp(%d, '%s', 'png', %d)" % (appid, data, kind))
+        return 0
     if len(argv) >= 3 and argv[1] == "remove":
         name = json.dumps(argv[2])
         evaluate("""(async()=>{
           const s=[...appStore.allApps].filter(a=>a.app_type===1073741824 && a.display_name===%s);
-          for (const a of s) SteamClient.Apps.RemoveShortcut(a.appid);
+          for (const a of s) {
+            for (const k of [0, 1, 2, 3]) await SteamClient.Apps.ClearCustomArtworkForApp(a.appid, k);
+            SteamClient.Apps.RemoveShortcut(a.appid);
+          }
           return s.length;
         })()""" % name)
         return 0

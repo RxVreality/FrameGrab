@@ -818,11 +818,6 @@ int main(int argc, char** argv) {
     return 0;
   }
   if (mode == "--probe") return probe(argc, argv);
-  if (mode == "--write-icon" && argc > 2) {
-    ui::Canvas c(256, 256);
-    ui::drawIcon(c);
-    return c.savePng(argv[2]) ? 0 : 1;
-  }
   if (!firstCopy()) {
     fprintf(stderr, "FrameGrab is already running.\n");
     return 0;

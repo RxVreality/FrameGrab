@@ -285,29 +285,4 @@ void drawCard(Canvas& cv, const std::string& headline, const std::vector<std::st
     }
 }
 
-void drawIcon(Canvas& cv) {
-  cairo_t* c = cv.cr();
-  double W = cv.w();
-  cairo_set_operator(c, CAIRO_OPERATOR_CLEAR);
-  cairo_paint(c);
-  cairo_set_operator(c, CAIRO_OPERATOR_OVER);
-  // A screen with a play-light: amber frame, dark inside, a small cable going out the bottom.
-  rounded(c, W * 0.1, W * 0.18, W * 0.8, W * 0.5, W * 0.06);
-  rgb(c, kAccent);
-  cairo_fill(c);
-  rounded(c, W * 0.16, W * 0.24, W * 0.68, W * 0.38, W * 0.03);
-  rgb(c, kBg);
-  cairo_fill(c);
-  cairo_move_to(c, W * 0.44, W * 0.34);
-  cairo_line_to(c, W * 0.44, W * 0.52);
-  cairo_line_to(c, W * 0.6, W * 0.43);
-  cairo_close_path(c);
-  rgb(c, kAccent);
-  cairo_fill(c);
-  cairo_rectangle(c, W * 0.45, W * 0.68, W * 0.1, W * 0.14);
-  cairo_fill(c);
-  rounded(c, W * 0.38, W * 0.8, W * 0.24, W * 0.1, W * 0.03);
-  cairo_fill(c);
-}
-
 }  // namespace ui

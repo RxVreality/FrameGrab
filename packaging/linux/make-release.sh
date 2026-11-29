@@ -15,6 +15,10 @@ rm -rf "$OUT"
 mkdir -p "$STAGE"
 cp "$DIST/framegrab" "$DIST/framegrab.png" "$STAGE/"
 cp -R "$DIST/fonts" "$STAGE/"
+# The Steam library pictures (packaging/art/make_art.py draws them).
+mkdir -p "$STAGE/art"
+cp "$ROOT/packaging/art/capsule.png" "$ROOT/packaging/art/wide.png" "$ROOT/packaging/art/hero.png" \
+  "$ROOT/packaging/art/logo.png" "$STAGE/art/"
 cp "$ROOT/LICENSE" "$STAGE/"
 # The notices, with the full licence texts of what's built in, taken from the sources that were built.
 {

@@ -151,8 +151,5 @@ int main(int argc, char** argv) {
     ui::drawCard(c, k.head, k.lines);
     save(c, k.name);
   }
-  ui::Canvas icon(256, 256);
-  ui::drawIcon(icon);
-  save(icon, "icon");
   return fails ? 1 : 0;
 }
