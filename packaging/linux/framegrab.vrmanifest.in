@@ -1,0 +1,21 @@
+{
+  "source": "builtin",
+  "applications": [
+    {
+      "app_key": "framegrab.overlay",
+      "launch_type": "binary",
+      "binary_path_linux": "@APP@/framegrab",
+      "binary_path_linux_arm": "@APP@/framegrab",
+      "arguments": "--open",
+      "is_dashboard_overlay": true,
+      "image_path": "@APP@/framegrab.png",
+      "show_overlay_in_quicklaunch": true,
+      "strings": {
+        "en_us": {
+          "name": "FrameGrab",
+          "description": "Your capture card on a big screen: play a Switch 2 or any HDMI console in the Frame"
+        }
+      }
+    }
+  ]
+}

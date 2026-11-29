@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=FrameGrab
+Comment=Your capture card on a big screen: play a Switch 2 or any HDMI console in the Frame
+Exec=@APP@/open-framegrab.sh
+Icon=@APP@/framegrab.png
+Terminal=false
+Type=Application
+Categories=AudioVideo;Video;
