@@ -12,18 +12,12 @@ namespace {
 
 double secs(cap::Clock::time_point t) { return std::chrono::duration<double>(t.time_since_epoch()).count(); }
 double nowSec() { return secs(cap::Clock::now()); }
-cap::Clock::time_point when(double s) {
-  return cap::Clock::time_point(std::chrono::duration_cast<cap::Clock::duration>(std::chrono::duration<double>(s)));
-}
 double msSince(cap::Clock::time_point t) {
   return std::chrono::duration<double, std::milli>(cap::Clock::now() - t).count();
 }
 
 // Extra time allowed for a frame to reach the GPU, on top of the slowest lately.
 constexpr double kMargin = 0.002;
-// The overlay draws each picture this far into the refresh before the one it's for: early enough to be ready, late
-// enough that a frame that came in just after the vsync still counts.
-constexpr double kPhase = 0.2;
 
 }  // namespace
 
@@ -123,52 +117,38 @@ void Smoother::collect(Stats* s, double seconds) {
   searchSum_ = drawSum_ = behindSum_ = 0;
 }
 
-// ---------------------------------------------------------------- Screen: the SteamVR overlay's use
+// ---------------------------------------------------------------- Decoder
 
-Screen::~Screen() { release(); }
-
-void Screen::release() {
-  stop();
-  smoother_.release();
-}
-
-void Screen::start(gpu::Uploader* up, vr::VROverlayHandle_t overlay, cap::Mailbox* box, Mode mode) {
+void Decoder::start(cap::Mailbox* box) {
   if (running()) return;
-  up_ = up;
-  overlay_ = overlay;
   box_ = box;
-  mode_ = mode;
-  failed_.clear();
   stop_ = false;
   {
     std::lock_guard<std::mutex> l(m_);
+    for (Frame& f : ready_) spare_.push_back(std::move(f));
     ready_.clear();
     arrivals_ = 0;
   }
-  smoother_.restart();
-  nextOut_ = 0;
-  since_ = cap::Clock::now();
-  thread_ = std::thread([this] { decodeLoop(); });
+  thread_ = std::thread([this] { loop(); });
 }
 
-void Screen::stop() {
+void Decoder::stop() {
   if (!thread_.joinable()) return;
   stop_ = true;
-  cv_.notify_all();
   thread_.join();
   std::lock_guard<std::mutex> l(m_);
-  for (Decoded& d : ready_) spare_.push_back(std::move(d));
+  for (Frame& f : ready_) spare_.push_back(std::move(f));
   ready_.clear();
 }
 
-void Screen::decodeLoop() {
+void Decoder::loop() {
   cap::Converter conv;
   conv.setThreads(3);
   while (!stop_) {
     if (!box_->waitFor(std::chrono::milliseconds(50))) continue;
     cap::Mailbox::Frame* f = nullptr;
     if (!box_->take(f)) continue;
-    Decoded d;
+    Frame d;
     {
       std::lock_guard<std::mutex> l(m_);
       if (!spare_.empty()) {
@@ -193,7 +173,7 @@ void Screen::decodeLoop() {
     lastW_ = d.w;
     lastH_ = d.h;
     if (!ok) {
-      if (++badFrames_ % 60 == 1) app::logf("smooth motion: frame not shown: %s", err.c_str());
+      if (++bad_ % 60 == 1) app::logf("smooth motion: frame not shown: %s", err.c_str());
       spare_.push_back(std::move(d));
       continue;
     }
@@ -204,11 +184,23 @@ void Screen::decodeLoop() {
       ++dropped_;
     }
     ready_.push_back(std::move(d));
-    cv_.notify_all();
   }
 }
 
-int Screen::takeArrivals(uint32_t* w, uint32_t* h) {
+bool Decoder::take(Frame* out) {
+  std::lock_guard<std::mutex> l(m_);
+  if (ready_.empty()) return false;
+  std::swap(*out, ready_.front());
+  ready_.pop_front();
+  return true;
+}
+
+void Decoder::giveBack(Frame&& f) {
+  std::lock_guard<std::mutex> l(m_);
+  spare_.push_back(std::move(f));
+}
+
+int Decoder::takeArrivals(uint32_t* w, uint32_t* h) {
   std::lock_guard<std::mutex> l(m_);
   int n = arrivals_;
   arrivals_ = 0;
@@ -217,110 +209,41 @@ int Screen::takeArrivals(uint32_t* w, uint32_t* h) {
   return n;
 }
 
-void Screen::run(cap::Clock::time_point until) {
-  const double untilS = secs(until);
-  for (;;) {
-    double now = nowSec();
-    readRate(now);
-    // Frames to the GPU, oldest first.
-    for (;;) {
-      Decoded d;
-      {
-        std::lock_guard<std::mutex> l(m_);
-        if (ready_.empty()) break;
-        d = std::move(ready_.front());
-        ready_.pop_front();
-      }
-      gpu::Device dev;
-      std::string err;
-      if (!up_->device(&dev)) err = "no GPU";
-      else if (smoother_.feed(dev, d.rgba.data(), d.w, d.h, d.arrived, d.fps, &err)) err.clear();
-      else if (err.empty()) err = "the GPU said no";
-      unpackSum_ += d.unpackMs;
-      bytesSum_ += double(d.bytes);
-      ++unpackN_;
-      {
-        std::lock_guard<std::mutex> l(m_);
-        spare_.push_back(std::move(d));
-      }
-      if (!err.empty()) {
-        failed_ = err;
-        app::logf("smooth motion: stopped: %s", err.c_str());
-        return;
-      }
+uint64_t Decoder::dropped() {
+  std::lock_guard<std::mutex> l(m_);
+  return dropped_;
+}
+
+// ---------------------------------------------------------------- PresentClock
+
+void PresentClock::reset() {
+  gaps_.clear();
+  prev_ = last_ = nominal_ = 0;
+  paced_ = false;
+}
+
+void PresentClock::add(double t) {
+  if (prev_ > 0) {
+    double g = t - prev_;
+    if (g > 0 && g < 0.1) {
+      gaps_.push_back(g);
+      if (gaps_.size() > 31) gaps_.pop_front();
     }
-    now = nowSec();
-    if (nextOut_ == 0) nextOut_ = nextWake(now, &target_);
-    if (now >= nextOut_) {
-      std::string err;
-      VkImage img = smoother_.picture(target_, 1.0 / hz_, mode_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, &err);
-      if (img) {
-        vr::EVROverlayError e = up_->show(overlay_, img, smoother_.width(), smoother_.height());
-        if (e != vr::VROverlayError_None && ++badFrames_ % 60 == 1)
-          app::logf("smooth motion: SetOverlayTexture: %d", int(e));
-      } else if (!err.empty() && ++badFrames_ % 60 == 1) {
-        app::logf("smooth motion: picture not drawn: %s", err.c_str());
-      }
-      now = nowSec();
-      nextOut_ = nextWake(now, &target_);
+  }
+  prev_ = t;
+  if (gaps_.size() >= 5) {
+    std::vector<double> v(gaps_.begin(), gaps_.end());
+    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+    double med = v[v.size() / 2];
+    // Coming back at least 4 ms apart: waiting for refreshes (250 Hz at most). The beat is relearnt if it changes.
+    paced_ = med > 0.004;
+    if (paced_ && (nominal_ == 0 || std::fabs(med - nominal_) > 0.05 * nominal_)) {
+      nominal_ = med;
+      clock_.reset(med);
+      app::logf("smooth motion: the screen shows %.0f pictures a second", 1.0 / med);
     }
-    if (now >= untilS) return;
-    std::unique_lock<std::mutex> l(m_);
-    if (ready_.empty()) cv_.wait_until(l, when(std::min(untilS, nextOut_)), [&] { return !ready_.empty() || stop_; });
-    if (stop_) return;
   }
-}
-
-void Screen::readRate(double now) {
-  if (now - lastRateRead_ < 1.0) return;
-  lastRateRead_ = now;
-  vr::ETrackedPropertyError e = vr::TrackedProp_Success;
-  float hz = vr::VRSystem()->GetFloatTrackedDeviceProperty(vr::k_unTrackedDeviceIndex_Hmd,
-                                                            vr::Prop_DisplayFrequency_Float, &e);
-  if (e != vr::TrackedProp_Success || hz < 20 || hz > 500) return;
-  if (std::fabs(hz - hz_) > 0.5) app::logf("smooth motion: the headset refreshes %.0f times a second", hz);
-  hz_ = hz;
-}
-
-// When to draw the next picture, and (in *vsync) the refresh it's for.
-double Screen::nextWake(double now, double* vsync) {
-  const double T = 1.0 / hz_;
-  double last;
-  float since = 0;
-  uint64_t counter = 0;
-  if (vr::VRSystem()->GetTimeSinceLastVsync(&since, &counter) && since >= 0 && since < 1) {
-    last = now - since;
-    if (!haveVsync_) app::logf("smooth motion: timed to the headset's vsync");
-    haveVsync_ = true;
-    gridVsync_ = last;
-  } else {
-    // No vsync from SteamVR: a steady beat of its own at the headset's rate.
-    if (gridVsync_ == 0) gridVsync_ = now;
-    last = gridVsync_ + std::floor((now - gridVsync_) / T) * T;
-  }
-  double wake = last + kPhase * T;
-  while (wake <= now + 0.0002) wake += T;
-  *vsync = wake - kPhase * T + T;
-  return wake;
-}
-
-bool Screen::roll(Stats* out) {
-  double s = std::chrono::duration<double>(cap::Clock::now() - since_).count();
-  if (s < 1.0) return false;
-  Stats st;
-  smoother_.collect(&st, s);
-  st.hz = hz_;
-  st.unpackMs = unpackN_ ? unpackSum_ / unpackN_ : 0;
-  st.kb = unpackN_ ? bytesSum_ / unpackN_ / 1024 : 0;
-  {
-    std::lock_guard<std::mutex> l(m_);
-    st.dropped = dropped_;
-  }
-  unpackSum_ = bytesSum_ = 0;
-  unpackN_ = 0;
-  since_ = cap::Clock::now();
-  if (out) *out = st;
-  return true;
+  last_ = paced_ ? clock_.add(t) : t;
 }
 
 }  // namespace smooth

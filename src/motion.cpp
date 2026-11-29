@@ -7,19 +7,19 @@
 #include <vector>
 
 // SPIR-V, compiled from src/shaders by the build (glslangValidator --vn): each is a uint32_t array.
-#include "shaders/render.h"
+#include "shaders/inbetween.h"
 #include "shaders/search.h"
 #include "shaders/search_shared.h"
 #include "shaders/shrink_r16.h"
 #include "shaders/shrink_rgba16.h"
-#include "shaders/smooth.h"
+#include "shaders/tidy.h"
 
 namespace gpu {
 
 namespace {
 
 constexpr int kLevels = 4;  // the pyramid: half, quarter, eighth and sixteenth size
-constexpr int kOut = 3;     // output images, so the one SteamVR was just given is never the one being drawn
+constexpr int kOut = 3;     // output images, so the one being shown is never the one being drawn
 constexpr int kBlock = 8;   // texels per block side at every level (16 full-size pixels at the finest)
 
 uint32_t up(uint32_t a, uint32_t b) { return (a + b - 1) / b; }
@@ -122,28 +122,28 @@ struct Motion::Impl {
     ic.usage = usage;
     ic.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     ic.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(d.dev, &ic, nullptr, &m.img) != VK_SUCCESS) return false;
+    if (vkCreateImage(d.device, &ic, nullptr, &m.img) != VK_SUCCESS) return false;
     VkMemoryRequirements r;
-    vkGetImageMemoryRequirements(d.dev, m.img, &r);
+    vkGetImageMemoryRequirements(d.device, m.img, &r);
     int t = memType(r.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (t < 0) t = memType(r.memoryTypeBits, 0);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = r.size;
     ai.memoryTypeIndex = uint32_t(t);
-    if (t < 0 || vkAllocateMemory(d.dev, &ai, nullptr, &m.mem) != VK_SUCCESS) return false;
-    vkBindImageMemory(d.dev, m.img, m.mem, 0);
+    if (t < 0 || vkAllocateMemory(d.device, &ai, nullptr, &m.mem) != VK_SUCCESS) return false;
+    vkBindImageMemory(d.device, m.img, m.mem, 0);
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vc.image = m.img;
     vc.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vc.format = fmt;
     vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    return vkCreateImageView(d.dev, &vc, nullptr, &m.view) == VK_SUCCESS;
+    return vkCreateImageView(d.device, &vc, nullptr, &m.view) == VK_SUCCESS;
   }
 
   void dropImg(Img& m) {
-    if (m.view) vkDestroyImageView(d.dev, m.view, nullptr);
-    if (m.img) vkDestroyImage(d.dev, m.img, nullptr);
-    if (m.mem) vkFreeMemory(d.dev, m.mem, nullptr);
+    if (m.view) vkDestroyImageView(d.device, m.view, nullptr);
+    if (m.img) vkDestroyImage(d.device, m.img, nullptr);
+    if (m.mem) vkFreeMemory(d.device, m.mem, nullptr);
     m = Img{};
   }
 
@@ -153,22 +153,22 @@ struct Motion::Impl {
     bc.size = size;
     bc.usage = usage;
     bc.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(d.dev, &bc, nullptr, &b.buf) != VK_SUCCESS) return false;
+    if (vkCreateBuffer(d.device, &bc, nullptr, &b.buf) != VK_SUCCESS) return false;
     VkMemoryRequirements r;
-    vkGetBufferMemoryRequirements(d.dev, b.buf, &r);
+    vkGetBufferMemoryRequirements(d.device, b.buf, &r);
     int t = memType(r.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = r.size;
     ai.memoryTypeIndex = uint32_t(t);
-    if (t < 0 || vkAllocateMemory(d.dev, &ai, nullptr, &b.mem) != VK_SUCCESS) return false;
-    vkBindBufferMemory(d.dev, b.buf, b.mem, 0);
-    return vkMapMemory(d.dev, b.mem, 0, VK_WHOLE_SIZE, 0, &b.mapped) == VK_SUCCESS;
+    if (t < 0 || vkAllocateMemory(d.device, &ai, nullptr, &b.mem) != VK_SUCCESS) return false;
+    vkBindBufferMemory(d.device, b.buf, b.mem, 0);
+    return vkMapMemory(d.device, b.mem, 0, VK_WHOLE_SIZE, 0, &b.mapped) == VK_SUCCESS;
   }
 
   void dropBuf(Buf& b) {
-    if (b.mapped) vkUnmapMemory(d.dev, b.mem);
-    if (b.buf) vkDestroyBuffer(d.dev, b.buf, nullptr);
-    if (b.mem) vkFreeMemory(d.dev, b.mem, nullptr);
+    if (b.mapped) vkUnmapMemory(d.device, b.mem);
+    if (b.buf) vkDestroyBuffer(d.device, b.buf, nullptr);
+    if (b.mem) vkFreeMemory(d.device, b.mem, nullptr);
     b = Buf{};
   }
 
@@ -177,7 +177,7 @@ struct Motion::Impl {
     sc.codeSize = bytes;
     sc.pCode = code;
     VkShaderModule mod = VK_NULL_HANDLE;
-    if (vkCreateShaderModule(d.dev, &sc, nullptr, &mod) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (vkCreateShaderModule(d.device, &sc, nullptr, &mod) != VK_SUCCESS) return VK_NULL_HANDLE;
     VkComputePipelineCreateInfo pc{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     pc.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     pc.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -185,14 +185,14 @@ struct Motion::Impl {
     pc.stage.pName = "main";
     pc.layout = pl;
     VkPipeline p = VK_NULL_HANDLE;
-    if (vkCreateComputePipelines(d.dev, VK_NULL_HANDLE, 1, &pc, nullptr, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
-    vkDestroyShaderModule(d.dev, mod, nullptr);
+    if (vkCreateComputePipelines(d.device, VK_NULL_HANDLE, 1, &pc, nullptr, &p) != VK_SUCCESS) p = VK_NULL_HANDLE;
+    vkDestroyShaderModule(d.device, mod, nullptr);
     return p;
   }
 
   bool formatOk(VkFormat f, VkFormatFeatureFlags want) const {
     VkFormatProperties fp;
-    vkGetPhysicalDeviceFormatProperties(d.pd, f, &fp);
+    vkGetPhysicalDeviceFormatProperties(d.physical, f, &fp);
     return (fp.optimalTilingFeatures & want) == want;
   }
 
@@ -204,7 +204,7 @@ struct Motion::Impl {
     ai.descriptorSetCount = 1;
     ai.pSetLayouts = &dsl;
     VkDescriptorSet s = VK_NULL_HANDLE;
-    if (vkAllocateDescriptorSets(d.dev, &ai, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
+    if (vkAllocateDescriptorSets(d.device, &ai, &s) != VK_SUCCESS) return VK_NULL_HANDLE;
     std::vector<VkDescriptorImageInfo> ii(binds.size());
     std::vector<VkDescriptorBufferInfo> bi(binds.size());
     std::vector<VkWriteDescriptorSet> w;
@@ -226,7 +226,7 @@ struct Motion::Impl {
       w.push_back(x);
       ++k;
     }
-    vkUpdateDescriptorSets(d.dev, uint32_t(w.size()), w.data(), 0, nullptr);
+    vkUpdateDescriptorSets(d.device, uint32_t(w.size()), w.data(), 0, nullptr);
     return s;
   }
 
@@ -263,7 +263,7 @@ struct Motion::Impl {
     b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     b.oldLayout = from;
     b.newLayout = to;
-    // Waits for anything at all on the image, SteamVR's copy of an output image included (it runs on this queue).
+    // Waits for anything at all on the image, the window drawing an output image included (same queue).
     b.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
@@ -271,7 +271,7 @@ struct Motion::Impl {
   }
 
   bool begin() {
-    vkResetDescriptorPool(d.dev, pool, 0);
+    vkResetDescriptorPool(d.device, pool, 0);
     vkResetCommandBuffer(cmd, 0);
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -281,7 +281,7 @@ struct Motion::Impl {
       vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, qp, 0);
       stamps = 1;
     }
-    fullBarrier();  // the last submission's work, and SteamVR's, comes first
+    fullBarrier();  // the last submission's work, and the window's drawing, comes first
     return true;
   }
 
@@ -298,8 +298,8 @@ struct Motion::Impl {
       if (err) *err = "vkQueueSubmit failed";
       return false;
     }
-    VkResult r = vkWaitForFences(d.dev, 1, &fence, VK_TRUE, 2000000000ull);
-    vkResetFences(d.dev, 1, &fence);
+    VkResult r = vkWaitForFences(d.device, 1, &fence, VK_TRUE, 2000000000ull);
+    vkResetFences(d.device, 1, &fence);
     if (r != VK_SUCCESS) {
       if (err) *err = "the GPU took over 2 s";
       return false;
@@ -308,7 +308,7 @@ struct Motion::Impl {
     double total = 0;
     uint64_t ts[kStamps] = {};
     if (qp && stamps >= 2 &&
-        vkGetQueryPoolResults(d.dev, qp, 0, stamps, sizeof ts, ts, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) ==
+        vkGetQueryPoolResults(d.device, qp, 0, stamps, sizeof ts, ts, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) ==
             VK_SUCCESS) {
       for (uint32_t i = 1; i < stamps; ++i) lastSteps.push_back(double(ts[i] - ts[i - 1]) * tsPeriod / 1e6);
       total = double(ts[stamps - 1] - ts[0]) * tsPeriod / 1e6;
@@ -318,8 +318,8 @@ struct Motion::Impl {
   }
 
   void dropAll() {
-    if (!d.dev) return;
-    vkDeviceWaitIdle(d.dev);
+    if (!d.device) return;
+    vkDeviceWaitIdle(d.device);
     for (Slot& s : slots) {
       dropImg(s.pic);
       for (Img& m : s.lum) dropImg(m);
@@ -333,14 +333,14 @@ struct Motion::Impl {
     dropBuf(stats);
     dropBuf(readback);
     for (VkPipeline* p : {&shrink, &search, &smooth, &render})
-      if (*p) vkDestroyPipeline(d.dev, *p, nullptr), *p = VK_NULL_HANDLE;
-    if (pl) vkDestroyPipelineLayout(d.dev, pl, nullptr);
-    if (dsl) vkDestroyDescriptorSetLayout(d.dev, dsl, nullptr);
-    if (pool) vkDestroyDescriptorPool(d.dev, pool, nullptr);
-    if (sampler) vkDestroySampler(d.dev, sampler, nullptr);
-    if (qp) vkDestroyQueryPool(d.dev, qp, nullptr);
-    if (fence) vkDestroyFence(d.dev, fence, nullptr);
-    if (cmdPool) vkDestroyCommandPool(d.dev, cmdPool, nullptr);
+      if (*p) vkDestroyPipeline(d.device, *p, nullptr), *p = VK_NULL_HANDLE;
+    if (pl) vkDestroyPipelineLayout(d.device, pl, nullptr);
+    if (dsl) vkDestroyDescriptorSetLayout(d.device, dsl, nullptr);
+    if (pool) vkDestroyDescriptorPool(d.device, pool, nullptr);
+    if (sampler) vkDestroySampler(d.device, sampler, nullptr);
+    if (qp) vkDestroyQueryPool(d.device, qp, nullptr);
+    if (fence) vkDestroyFence(d.device, fence, nullptr);
+    if (cmdPool) vkDestroyCommandPool(d.device, cmdPool, nullptr);
     pl = VK_NULL_HANDLE;
     dsl = VK_NULL_HANDLE;
     pool = VK_NULL_HANDLE;
@@ -382,9 +382,9 @@ bool Motion::init(const Device& d, uint32_t w, uint32_t h, std::string* err) {
     m.dropAll();
     return false;
   };
-  if (!d.dev || !w || !h) return fail("no GPU");
+  if (!d.device || !w || !h) return fail("no GPU");
   m.d = d;
-  vkGetPhysicalDeviceMemoryProperties(d.pd, &m.mem);
+  vkGetPhysicalDeviceMemoryProperties(d.physical, &m.mem);
 
   const VkFormatFeatureFlags lumNeeds = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                         VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
@@ -400,7 +400,7 @@ bool Motion::init(const Device& d, uint32_t w, uint32_t h, std::string* err) {
   sc.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
   sc.addressModeU = sc.addressModeV = sc.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
   sc.maxLod = 0;
-  if (vkCreateSampler(d.dev, &sc, nullptr, &m.sampler) != VK_SUCCESS) return fail("vkCreateSampler failed");
+  if (vkCreateSampler(d.device, &sc, nullptr, &m.sampler) != VK_SUCCESS) return fail("vkCreateSampler failed");
 
   // One layout for every pass: six sampled images, three storage images, one buffer. Each shader uses some of them.
   VkDescriptorSetLayoutBinding lb[10] = {};
@@ -414,28 +414,28 @@ bool Motion::init(const Device& d, uint32_t w, uint32_t h, std::string* err) {
   VkDescriptorSetLayoutCreateInfo lc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
   lc.bindingCount = 10;
   lc.pBindings = lb;
-  if (vkCreateDescriptorSetLayout(d.dev, &lc, nullptr, &m.dsl) != VK_SUCCESS) return fail("descriptor layout failed");
+  if (vkCreateDescriptorSetLayout(d.device, &lc, nullptr, &m.dsl) != VK_SUCCESS) return fail("descriptor layout failed");
   VkPushConstantRange pr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 64};
   VkPipelineLayoutCreateInfo plc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   plc.setLayoutCount = 1;
   plc.pSetLayouts = &m.dsl;
   plc.pushConstantRangeCount = 1;
   plc.pPushConstantRanges = &pr;
-  if (vkCreatePipelineLayout(d.dev, &plc, nullptr, &m.pl) != VK_SUCCESS) return fail("pipeline layout failed");
+  if (vkCreatePipelineLayout(d.device, &plc, nullptr, &m.pl) != VK_SUCCESS) return fail("pipeline layout failed");
   m.shrink = m.lumFmt == VK_FORMAT_R16_SFLOAT ? m.makePipeline(shrink_r16_spv, sizeof shrink_r16_spv)
                                               : m.makePipeline(shrink_rgba16_spv, sizeof shrink_rgba16_spv);
   // The search adds up each block with subgroup operations where the GPU has them for compute shaders.
   VkPhysicalDeviceSubgroupProperties sub{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES};
   VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
   props2.pNext = &sub;
-  vkGetPhysicalDeviceProperties2(d.pd, &props2);
+  vkGetPhysicalDeviceProperties2(d.physical, &props2);
   const VkSubgroupFeatureFlags needOps = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT;
   m.subgroups = (sub.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) && (sub.supportedOperations & needOps) == needOps;
   if (m.tune.noSubgroups) m.subgroups = false;
   m.search = m.subgroups ? m.makePipeline(search_spv, sizeof search_spv)
                          : m.makePipeline(search_shared_spv, sizeof search_shared_spv);
-  m.smooth = m.makePipeline(smooth_spv, sizeof smooth_spv);
-  m.render = m.makePipeline(render_spv, sizeof render_spv);
+  m.smooth = m.makePipeline(tidy_spv, sizeof tidy_spv);
+  m.render = m.makePipeline(inbetween_spv, sizeof inbetween_spv);
   if (!m.shrink || !m.search || !m.smooth || !m.render) return fail("a smooth-motion shader didn't compile on this GPU");
 
   VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 * 24},
@@ -445,7 +445,7 @@ bool Motion::init(const Device& d, uint32_t w, uint32_t h, std::string* err) {
   pc.maxSets = 24;
   pc.poolSizeCount = 3;
   pc.pPoolSizes = ps;
-  if (vkCreateDescriptorPool(d.dev, &pc, nullptr, &m.pool) != VK_SUCCESS) return fail("descriptor pool failed");
+  if (vkCreateDescriptorPool(d.device, &pc, nullptr, &m.pool) != VK_SUCCESS) return fail("descriptor pool failed");
 
   const VkImageUsageFlags storage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
   uint32_t lw[kLevels], lh[kLevels];
@@ -476,27 +476,27 @@ bool Motion::init(const Device& d, uint32_t w, uint32_t h, std::string* err) {
   VkCommandPoolCreateInfo cpc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   cpc.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   cpc.queueFamilyIndex = d.family;
-  if (vkCreateCommandPool(d.dev, &cpc, nullptr, &m.cmdPool) != VK_SUCCESS) return fail("command pool failed");
+  if (vkCreateCommandPool(d.device, &cpc, nullptr, &m.cmdPool) != VK_SUCCESS) return fail("command pool failed");
   VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
   ca.commandPool = m.cmdPool;
   ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   ca.commandBufferCount = 1;
-  if (vkAllocateCommandBuffers(d.dev, &ca, &m.cmd) != VK_SUCCESS) return fail("command buffer failed");
+  if (vkAllocateCommandBuffers(d.device, &ca, &m.cmd) != VK_SUCCESS) return fail("command buffer failed");
   VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-  if (vkCreateFence(d.dev, &fc, nullptr, &m.fence) != VK_SUCCESS) return fail("fence failed");
+  if (vkCreateFence(d.device, &fc, nullptr, &m.fence) != VK_SUCCESS) return fail("fence failed");
 
   // GPU timing, where the queue can stamp times.
   uint32_t qc = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(d.pd, &qc, nullptr);
+  vkGetPhysicalDeviceQueueFamilyProperties(d.physical, &qc, nullptr);
   std::vector<VkQueueFamilyProperties> qf(qc);
-  vkGetPhysicalDeviceQueueFamilyProperties(d.pd, &qc, qf.data());
+  vkGetPhysicalDeviceQueueFamilyProperties(d.physical, &qc, qf.data());
   VkPhysicalDeviceProperties props;
-  vkGetPhysicalDeviceProperties(d.pd, &props);
+  vkGetPhysicalDeviceProperties(d.physical, &props);
   if (d.family < qc && qf[d.family].timestampValidBits > 0 && props.limits.timestampPeriod > 0) {
     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
     qi.queryCount = Impl::kStamps;
-    if (vkCreateQueryPool(d.dev, &qi, nullptr, &m.qp) != VK_SUCCESS) m.qp = VK_NULL_HANDLE;
+    if (vkCreateQueryPool(d.device, &qi, nullptr, &m.qp) != VK_SUCCESS) m.qp = VK_NULL_HANDLE;
     m.tsPeriod = props.limits.timestampPeriod;
   }
 
@@ -677,6 +677,12 @@ VkImage Motion::render(int a, int b, Mode mode, float t, double* gpuMs, std::str
   return o.img;
 }
 
+VkImageView Motion::viewOf(VkImage img) const {
+  for (const Img& o : p->out)
+    if (o.img == img) return o.view;
+  return VK_NULL_HANDLE;
+}
+
 bool Motion::readback(VkImage img, uint8_t* rgba, std::string* err) {
   Impl& m = *p;
   if (!ready()) return false;
@@ -703,7 +709,7 @@ bool Motion::readback(VkImage img, uint8_t* rgba, std::string* err) {
   return true;
 }
 
-// ---------------------------------------------------------------- a device without SteamVR
+// ---------------------------------------------------------------- a device of its own, for tests
 
 bool makeHeadless(Device* d, std::string* name, std::string* err) {
   auto fail = [&](const std::string& e) {
@@ -717,28 +723,28 @@ bool makeHeadless(Device* d, std::string* name, std::string* err) {
   app.apiVersion = VK_API_VERSION_1_1;
   VkInstanceCreateInfo ii{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
   ii.pApplicationInfo = &app;
-  if (vkCreateInstance(&ii, nullptr, &d->inst) != VK_SUCCESS) return fail("vkCreateInstance failed");
+  if (vkCreateInstance(&ii, nullptr, &d->instance) != VK_SUCCESS) return fail("vkCreateInstance failed");
   uint32_t n = 0;
-  vkEnumeratePhysicalDevices(d->inst, &n, nullptr);
+  vkEnumeratePhysicalDevices(d->instance, &n, nullptr);
   std::vector<VkPhysicalDevice> pds(n);
-  vkEnumeratePhysicalDevices(d->inst, &n, pds.data());
+  vkEnumeratePhysicalDevices(d->instance, &n, pds.data());
   if (pds.empty()) return fail("no Vulkan device");
-  d->pd = pds[0];
+  d->physical = pds[0];
   for (VkPhysicalDevice pd : pds) {
     VkPhysicalDeviceProperties pp;
     vkGetPhysicalDeviceProperties(pd, &pp);
     if (pp.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) {
-      d->pd = pd;
+      d->physical = pd;
       break;
     }
   }
   VkPhysicalDeviceProperties pp;
-  vkGetPhysicalDeviceProperties(d->pd, &pp);
+  vkGetPhysicalDeviceProperties(d->physical, &pp);
   if (name) *name = pp.deviceName;
   uint32_t qc = 0;
-  vkGetPhysicalDeviceQueueFamilyProperties(d->pd, &qc, nullptr);
+  vkGetPhysicalDeviceQueueFamilyProperties(d->physical, &qc, nullptr);
   std::vector<VkQueueFamilyProperties> q(qc);
-  vkGetPhysicalDeviceQueueFamilyProperties(d->pd, &qc, q.data());
+  vkGetPhysicalDeviceQueueFamilyProperties(d->physical, &qc, q.data());
   bool found = false;
   for (uint32_t i = 0; i < qc && !found; ++i)
     if ((q[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && (q[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) {
@@ -754,17 +760,17 @@ bool makeHeadless(Device* d, std::string* name, std::string* err) {
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
   di.queueCreateInfoCount = 1;
   di.pQueueCreateInfos = &qi;
-  if (vkCreateDevice(d->pd, &di, nullptr, &d->dev) != VK_SUCCESS) return fail("vkCreateDevice failed");
-  vkGetDeviceQueue(d->dev, d->family, 0, &d->queue);
+  if (vkCreateDevice(d->physical, &di, nullptr, &d->device) != VK_SUCCESS) return fail("vkCreateDevice failed");
+  vkGetDeviceQueue(d->device, d->family, 0, &d->queue);
   return true;
 }
 
 void destroyHeadless(Device& d) {
-  if (d.dev) {
-    vkDeviceWaitIdle(d.dev);
-    vkDestroyDevice(d.dev, nullptr);
+  if (d.device) {
+    vkDeviceWaitIdle(d.device);
+    vkDestroyDevice(d.device, nullptr);
   }
-  if (d.inst) vkDestroyInstance(d.inst, nullptr);
+  if (d.instance) vkDestroyInstance(d.instance, nullptr);
   d = Device{};
 }
 

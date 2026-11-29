@@ -1,5 +1,5 @@
-// What's drawn with cairo: the controls in the SteamVR dashboard, the message card the screen shows when there's no
-// picture, and the dashboard icon.
+// What's drawn with cairo: the settings layer over the video (a gear top right, and the settings panel over the right
+// half when it's open), the message the screen shows when there's no picture, and the icon.
 #pragma once
 #include <cairo.h>
 
@@ -7,11 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "screen.h"
-
 namespace ui {
 
-// A cairo picture that can be handed to SteamVR as straight-alpha RGBA.
+// A cairo picture that can be handed to the GPU as straight-alpha RGBA.
 class Canvas {
  public:
   Canvas(int w, int h);
@@ -21,7 +19,7 @@ class Canvas {
   cairo_t* cr() { return cr_; }
   int w() const { return w_; }
   int h() const { return h_; }
-  // cairo keeps premultiplied BGRA; SteamVR wants straight RGBA.
+  // cairo keeps premultiplied BGRA; the GPU wants straight RGBA.
   const std::vector<uint8_t>& rgba();
   bool savePng(const std::string& path);
 
@@ -33,43 +31,41 @@ class Canvas {
 };
 
 struct Button {
-  std::string id, label;
+  std::string id, label, caption;  // caption: the small line above a two-line button
   double x, y, w, h;
   bool lit = false;  // shown as switched on
 };
 
-struct PanelState {
-  const screen::Settings* settings = nullptr;
-  bool live = false;         // a picture is coming in
-  std::string headline;      // "Live: ShadowCast 3" or what's wrong
-  std::string detail;        // mode and numbers, or what to do
-  std::string hint;          // a second line of advice
-  std::string sourceLabel;   // the card or "Test picture"
-  std::string smoothLabel;   // "Off", "On", "On, low delay"
-  bool smoothOn = false;
-  std::string pictureLabel;  // "1360x768 \u00b7 60 fps"
-  bool screenShown = true;
+struct LayerState {
+  bool gear = false;  // show the gear: the pointer moved over the window lately
+  bool open = false;  // the settings panel is open
+  bool live = false;  // a picture is coming in
+  std::string headline, detail, hint;
+  std::string pictureLabel, sourceLabel, soundLabel, smoothLabel;
+  bool soundOn = true, smoothOn = false;
 };
 
-class Panel {
+class Layer {
  public:
-  static constexpr int kW = 1200, kH = 760;
-  void draw(Canvas& c, const PanelState& s);
-  // The button under a point in panel pixels (0,0 top left), or "".
+  // Draws the whole layer, transparent where there's nothing, into a canvas the size of the window.
+  void draw(Canvas& c, const LayerState& s);
+  // The button at a window pixel, "" for none; "panel" for the panel's background, "outside" for the video beside it.
   std::string hit(double x, double y) const;
   void setHover(const std::string& id) { hover_ = id; }
   void setPressed(const std::string& id) { pressed_ = id; }
+  const std::string& hover() const { return hover_; }
+  void scroll(double by) { scroll_ += by; }
 
  private:
   std::vector<Button> buttons_;
   std::string hover_, pressed_;
+  double scroll_ = 0, maxScroll_ = 0;
+  double panelX_ = 0;
+  bool open_ = false;
 };
 
 // The screen's own message when there's no picture: a headline and a few lines under it.
 void drawCard(Canvas& c, const std::string& headline, const std::vector<std::string>& lines);
 void drawIcon(Canvas& c);
-// The grab bar under the screen (white, tinted by SteamVR) and the pointer's strip. 512 x 128 and 8 x 128.
-void drawGrabBar(Canvas& c);
-void drawLaser(Canvas& c);
 
 }  // namespace ui

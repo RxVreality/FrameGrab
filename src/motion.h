@@ -13,18 +13,11 @@
 #include <string>
 #include <vector>
 
+#include "gpu_device.h"
+
 namespace gpu {
 
-// The Vulkan device to work on: SteamVR's (gpu::Uploader::device()) or one made without SteamVR (makeHeadless).
-struct Device {
-  VkInstance inst = VK_NULL_HANDLE;
-  VkPhysicalDevice pd = VK_NULL_HANDLE;
-  VkDevice dev = VK_NULL_HANDLE;
-  VkQueue queue = VK_NULL_HANDLE;
-  uint32_t family = 0;
-};
-
-// A device with no SteamVR, for tests and --probe: the first real GPU, else a software one.
+// A device of its own, for tests: the first real GPU, else a software one.
 bool makeHeadless(Device* d, std::string* name, std::string* err);
 void destroyHeadless(Device& d);
 
@@ -63,11 +56,13 @@ class Motion {
   bool push(Pair* out, std::string* err);
   // The pushed frame becomes the newest kept one. A frame that isn't kept (a repeat) is simply overwritten next time.
   void keep();
-  // Draws a picture into the next of three output images and returns it in `layout` (TRANSFER_SRC_OPTIMAL is what
-  // SteamVR wants; SHADER_READ_ONLY_OPTIMAL suits a draw pass that samples it). Between/Ahead need b to have been
+  // Draws a picture into the next of three output images and returns it in `layout` (SHADER_READ_ONLY_OPTIMAL for
+  // a draw pass that samples it, TRANSFER_SRC_OPTIMAL to copy it). Between/Ahead need b to have been
   // pushed right after a was kept; Copy shows a.
   VkImage render(int a, int b, Mode m, float t, double* gpuMs, std::string* err,
                  VkImageLayout layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  // The view of an image render() returned, to sample it.
+  VkImageView viewOf(VkImage img) const;
   // Copies an image render() returned back to the CPU (w*h*4 RGBA). For tests.
   bool readback(VkImage img, uint8_t* rgba, std::string* err);
 
