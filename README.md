@@ -37,9 +37,9 @@ tar xzf FrameGrab-*-linux-arm64.tar.gz
 sh FrameGrab/install.sh
 ```
 
-The install asks for your Frame's password once, for the USB permission step (`allow-usb.sh`). It adds one rule to
-`/etc/udev/rules.d` and asks SteamOS updates to keep it. Then open the SteamVR dashboard, press **+**, and pick
-**FrameGrab**.
+On a Steam Frame that's all: SteamOS already lets you use USB devices, so no password is needed. (Elsewhere,
+`allow-usb.sh` adds one udev rule for USB video devices and asks SteamOS updates to keep it.) Then open the SteamVR
+dashboard, press **+**, and pick **FrameGrab**.
 
 Check a card without SteamVR: `~/.local/share/FrameGrab/app/framegrab --probe --png /tmp/card.png`
 
