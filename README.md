@@ -3,10 +3,14 @@
 Plug an HDMI capture card into your Steam Frame and play a Switch 2 on a big screen in the headset. Same idea as
 Meta's HDMI Link on a Quest. Other consoles, cameras or a PC should work the same way, but I've only tried a Switch 2.
 
-![Mario Kart World on a Switch 2, through a capture card, on FrameGrab's curved screen in the Steam Frame](docs/demo.gif)
+<p align="center">
+  <img src="docs/demo.gif" width="65%" alt="Mario Kart World on a Switch 2, through a capture card, on FrameGrab's curved screen in the Steam Frame">
+  <img src="docs/settings.png" width="32%" alt="FrameGrab's settings panel: Picture, Sharpen, Picture from, Sound, Smooth motion">
+</p>
 
-*Recorded in my Frame with Smooth motion on, played back at 50 fps (a GIF can't go faster than that; in my headset
-it runs at 90).*
+*Left: recorded in my Frame with Smooth motion on, played back at 50 fps (a GIF can't go faster than that; in my
+headset it runs at 90). Right: the settings, from the gear at the top right of the window, with the numbers from that
+run.*
 
 **Status: early, and only tested on my own setup.** I play my Switch 2 through it on my own Frame, with sound, smooth
 motion and the settings panel working. Each build is also run automatically on GitHub's ARM machines. But I've only
