@@ -14,6 +14,7 @@
 
 #include "capture.h"
 #include "convert.h"
+#include "pacing.h"
 #include "screen.h"
 #include "uvc.h"
 
@@ -480,7 +481,110 @@ void testScreen() {
 
 }  // namespace
 
+// ---------------------------------------------------------------- smooth motion's timing
+
+void testPacing() {
+  using namespace pacing;
+  const double P = 1 / 60.0, T = 1 / 90.0;
+  uint32_t seed = 7;
+  auto jitter = [&] {  // -2..+2 ms, like frames coming off USB
+    seed = seed * 1103515245u + 12345u;
+    return ((seed >> 16) & 1023) / 1023.0 * 0.004 - 0.002;
+  };
+
+  SourceClock c;
+  c.reset(P);
+  double prev = 0, worst = 0;
+  for (int i = 0; i < 600; ++i) {
+    double t = c.add(10 + i * P + jitter());
+    if (i > 60) worst = std::max(worst, std::fabs((t - prev) - P));
+    prev = t;
+  }
+  check(worst < 0.0008, "frames arriving +-2 ms off the beat are put back within %.2f ms of it", worst * 1000);
+
+  c.reset(P);
+  double t9 = 0, t11 = 0;
+  for (int i = 0; i < 12; ++i) {
+    if (i == 10) continue;  // lost over USB
+    double t = c.add(20 + i * P);
+    if (i == 9) t9 = t;
+    if (i == 11) t11 = t;
+  }
+  check(std::fabs((t11 - t9) - 2 * P) < 1e-4, "a lost frame leaves a gap of two beats (%.2f ms)", (t11 - t9) * 1000);
+
+  c.reset(P);
+  for (int i = 0; i < 1800; ++i) c.add(30 + i / 59.94);
+  check(std::fabs(c.period() - 1 / 59.94) < 2e-5, "a card that really runs at 59.94 is followed (%.4f fps)",
+        1 / c.period());
+
+  // 60 fps into a 90 Hz headset: each picture is two thirds of a frame further on.
+  Timeline tl(P);
+  for (int k = 0; k < 6; ++k) tl.add(k % 4, k * P, false);
+  bool allBetween = true, even = true;
+  double lastT = -1;
+  for (double at = 3.05 * P; at < 5 * P; at += T) {
+    Shot s = tl.at(at, false);
+    double want = at / P - std::floor(at / P);
+    if (s.kind != Shot::Between) allBetween = false;
+    else if (std::fabs(s.t - want) > 1e-4 || s.b != int(std::floor(at / P) + 1) % 4) even = false;
+    lastT = s.t;
+  }
+  check(allBetween, "between frames, every picture is drawn between two of them");
+  check(even, "each at the right point between them (last %.3f)", lastT);
+  Shot past = tl.at(5 * P + 0.001, false);
+  check(past.kind == Shot::Hold && past.a == 5 % 4, "past the newest frame, smooth holds it until the next comes");
+  Shot ahead = tl.at(5 * P + P / 2, true);
+  check(ahead.kind == Shot::Ahead && std::fabs(ahead.t - 0.5f) < 1e-3 && ahead.b == 5 % 4,
+        "and low delay guesses ahead from it instead (%.3f of a frame)", ahead.t);
+  check(tl.at(5 * P + 2 * P, true).kind == Shot::Hold, "but not more than a frame and a half ahead");
+
+  // A 30 fps game: each picture comes twice, the repeats never reach the timeline.
+  Timeline half(P);
+  for (int k = 0; k < 15; ++k) half.add(k % 4, k * 2 * P, false);
+  check(std::fabs(half.gap() - 2 * P) < 0.001, "a 30 fps game's gap is learnt as two frames within half a second (%.1f ms)",
+        half.gap() * 1000);
+  Shot mid = half.at(27 * P, false);
+  check(mid.kind == Shot::Between && std::fabs(mid.t - 0.5f) < 1e-3, "and drawn across: halfway is %.3f", mid.t);
+
+  // A still menu, then motion: the first moment of motion isn't played slowly over the whole still spell.
+  Timeline still(P);
+  still.add(0, 0, false);
+  still.add(1, P, false);
+  still.add(2, 1.0, false);
+  check(still.at(0.5, false).kind == Shot::Hold && still.at(0.5, false).a == 1, "during a still spell the picture holds");
+  Shot wake = still.at(1.0 - P / 2, false);
+  check(wake.kind == Shot::Between && wake.t > 0.2f, "and moves over about one frame when motion starts (%.2f)", wake.t);
+
+  // A scene change: whole pictures, switching halfway.
+  Timeline cut(P);
+  cut.add(0, 0, false);
+  cut.add(1, P, true);
+  check(cut.at(P * 0.25, false).kind == Shot::Hold && cut.at(P * 0.25, false).a == 0 &&
+            cut.at(P * 0.75, false).kind == Shot::Hold && cut.at(P * 0.75, false).a == 1,
+        "across a scene change, whole pictures only");
+  check(cut.at(P * 1.5, true).kind == Shot::Hold, "and no guessing ahead from one");
+
+  Delay d;
+  d.reset(0.030);
+  d.step(0.040);
+  check(std::fabs(d.value() - 0.031) < 1e-9, "the delay goes up at most 1 ms a picture");
+  d.reset(0.030);
+  d.step(0.020);
+  check(std::fabs(d.value() - 0.0299) < 1e-9, "and down 0.1 ms a picture, so motion never visibly speeds up");
+  d.reset(0.200);
+  d.step(0.030);
+  check(std::fabs(d.value() - 0.198) < 1e-9, "but far too much delay (after a hitch) comes off 2 ms a picture");
+  PeakHold ph;
+  ph.reset(0);
+  ph.add(0.008);
+  ph.add(0.004);
+  check(std::fabs(ph.value() - 0.0075) < 1e-9, "the slowest recent frame is remembered and forgotten slowly");
+  ph.add(0.4);
+  check(std::fabs(ph.value() - 0.05) < 1e-9, "and a 400 ms hitch counts as 50 ms");
+}
+
 int main() {
+  testPacing();
   testRaw();
   testThreadsMatch();
   testJpeg();

@@ -92,10 +92,16 @@ Shot Timeline::at(double c, bool ahead) const {
 
 double Delay::step(double target) {
   double d = target - value_;
-  value_ += d > 0 ? std::min(d, 0.001) : std::max(d, -0.0001);
+  // Far too much delay (after a hitch) comes off quickly; the last bit slowly, so nobody sees the motion hurry.
+  if (d < -0.02) value_ += std::max(d, -0.002);
+  else value_ += d > 0 ? std::min(d, 0.001) : std::max(d, -0.0001);
   return value_;
 }
 
-void PeakHold::add(double sample) { value_ = std::max(sample, value_ - 0.0002); }
+void PeakHold::add(double sample) {
+  // A one-off hitch (the GPU starting up, the system busy) mustn't set the delay for the next minute.
+  sample = std::min(sample, 0.05);
+  value_ = std::max(sample, value_ - 0.0005);
+}
 
 }  // namespace pacing

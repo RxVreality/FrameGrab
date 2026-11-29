@@ -22,6 +22,7 @@ struct Settings {
   int lights = 0;          // 0 = see the room, 1 = dim, 2 = dark
   std::string device;      // the card picked last time (its name), so it's picked again
   std::string mode;        // the Picture choice for it (Mode::key), empty for the best one
+  int smooth = 0;          // smooth motion: 0 off, 1 on, 2 on with low delay (guesses ahead instead of waiting)
   bool testPicture = false;
 
   bool load(const std::string& path);

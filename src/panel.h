@@ -45,6 +45,8 @@ struct PanelState {
   std::string detail;        // mode and numbers, or what to do
   std::string hint;          // a second line of advice
   std::string sourceLabel;   // the card or "Test picture"
+  std::string smoothLabel;   // "Off", "On", "On, low delay"
+  bool smoothOn = false;
   std::string pictureLabel;  // "1360x768 \u00b7 60 fps"
   bool screenShown = true;
 };

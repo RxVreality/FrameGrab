@@ -59,7 +59,7 @@ class Timeline {
 
 // How far behind the card the screen runs. Smooth motion needs the next picture before it can draw towards it, so it
 // runs one gap (plus the time to unpack and send a picture) behind. This moves that delay gently, so the motion never
-// visibly speeds up or slows down: up fast when pictures come late, down slowly.
+// visibly speeds up or slows down: up fast when pictures come late, down slowly (quickly only when far too high).
 class Delay {
  public:
   void reset(double seconds) { value_ = seconds; }
@@ -70,7 +70,8 @@ class Delay {
   double value_ = 0.04;
 };
 
-// The longest a picture recently took from the card to the GPU, falling slowly when things get quicker.
+// The longest a picture recently took from the card to the GPU, falling slowly when things get quicker (half a
+// millisecond a frame). Samples over 50 ms count as 50: those are hitches, not how long it takes.
 class PeakHold {
  public:
   void reset(double v) { value_ = v; }

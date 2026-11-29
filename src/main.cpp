@@ -25,6 +25,7 @@
 #include "input.h"
 #include "panel.h"
 #include "screen.h"
+#include "smooth.h"
 #include "vkupload.h"
 
 using cap::Clock;
@@ -393,10 +394,14 @@ class App {
     auto lastTick = Clock::now() - 1s, lastPanel = Clock::now(), lastLog = Clock::now();
     while (running_) {
       // Sleep until a frame comes in, but never long: SteamVR's events, the controllers and the panel need answering
-      // too, and a screen being carried has to follow the hand smoothly.
-      capture_.box().waitFor(grab_ >= 0 ? 4ms : (capture_.state() == State::Live ? 8ms : 12ms));
+      // too, and a screen being carried has to follow the hand smoothly. With smooth motion on, its own timing does
+      // the waiting: a picture goes out just after every vsync.
+      syncSmooth();
+      if (smooth_.running()) smooth_.run(Clock::now() + (grab_ >= 0 ? 4ms : 8ms));
+      else capture_.box().waitFor(grab_ >= 0 ? 4ms : (capture_.state() == State::Live ? 8ms : 12ms));
       if (!events()) break;
-      showFrame();
+      if (smooth_.running()) smoothArrivals();
+      else showFrame();
       interact();
       if (msSince(lastTick) > 250) {
         lastTick = Clock::now();
@@ -406,20 +411,34 @@ class App {
         if (capture_.state() != State::Live) showCard();
       }
       bool numbers = stats_.roll();
+      if (smooth_.running() && smooth_.roll(&smoothStats_)) numbers = true;
       if (panelShowing() && (panelDirty_ || (numbers && msSince(lastPanel) > 900))) {
         drawPanel();
         lastPanel = Clock::now();
       }
       if (numbers && capture_.state() == State::Live && msSince(lastLog) > 10000) {
         lastLog = Clock::now();
-        app::logf("live: %s, %.1f fps, %.0f ms inside FrameGrab, %.1f ms to unpack, %.0f KB a frame, %llu dropped; %s",
-                  capture_.mode().text().c_str(), stats_.fps, stats_.delay, stats_.convert, stats_.kb,
-                  (unsigned long long)capture_.box().dropped(), audio_.status().c_str());
+        if (smooth_.running()) {
+          const smooth::Stats& m = smoothStats_;
+          app::logf("live, smooth motion %s: %s, %.1f fps in (%.1f different), %.1f out at %.0f Hz, %.0f ms behind the "
+                    "card, GPU %.2f ms a frame + %.2f ms a picture, %.1f ms to unpack, %.0f KB a frame, %llu held, "
+                    "%llu scene changes, %llu dropped by the GPU side; %s",
+                    settings_.smooth == 2 ? "low delay" : "on", capture_.mode().text().c_str(), m.inFps, m.newFps,
+                    m.outFps, m.hz, m.behindMs, m.searchMs, m.drawMs, m.unpackMs, m.kb, (unsigned long long)m.held,
+                    (unsigned long long)m.cuts, (unsigned long long)m.dropped,
+                    audio_.status().c_str());
+        } else {
+          app::logf("live: %s, %.1f fps, %.0f ms inside FrameGrab, %.1f ms to unpack, %.0f KB a frame, %llu dropped; %s",
+                    capture_.mode().text().c_str(), stats_.fps, stats_.delay, stats_.convert, stats_.kb,
+                    (unsigned long long)capture_.box().dropped(), audio_.status().c_str());
+        }
       }
     }
+    smooth_.stop();
     capture_.close();
     settings_.save(settingsPath_);
     vr::VR_Shutdown();  // before the textures go, as Valve asks
+    smooth_.release();
     gpu_.shutdown();
     return 0;
   }
@@ -487,6 +506,14 @@ class App {
     } else if (id == "source") {
       capture_.next();
       shownCard_.clear();
+    } else if (id == "smooth") {
+      s.smooth = (s.smooth + 1) % 3;
+      smoothFailed_.clear();
+      if (smooth_.running()) {
+        if (s.smooth == 0) smooth_.stop();
+        else smooth_.setMode(smooth::Mode(s.smooth));
+      }
+      app::logf("smooth motion: %s", s.smooth == 0 ? "off" : (s.smooth == 1 ? "on" : "low delay"));
     } else if (id == "screen") {
       screenShown_ = !screenShown_;
     } else if (id == "quit") {
@@ -753,12 +780,52 @@ class App {
     app::logf("screen: picture is %ux%u, shown at 16:9 (texel aspect %.3f)", w, h, screen::texelAspect(w, h));
   }
 
+  // Smooth motion runs while a card is live and it's switched on, and stops for messages, a new card or "off".
+  void syncSmooth() {
+    bool want = settings_.smooth != 0 && capture_.state() == State::Live && smoothFailed_.empty();
+    if (want && !smooth_.running()) {
+      smooth_.start(&gpu_, screen_, &capture_.box(), smooth::Mode(settings_.smooth));
+      smoothStats_ = smooth::Stats{};
+      app::logf("smooth motion: started (%s)", settings_.smooth == 1 ? "on" : "low delay");
+      panelDirty_ = true;
+    } else if (!want && smooth_.running()) {
+      smooth_.stop();
+      panelDirty_ = true;
+    }
+    if (smooth_.running() && !smooth_.failed().empty()) {
+      smoothFailed_ = smooth_.failed();
+      smooth_.stop();
+      panelDirty_ = true;
+    }
+  }
+
+  // What the frames smooth motion took mean for the rest: the card is live, and the picture's size.
+  void smoothArrivals() {
+    uint32_t w = 0, h = 0;
+    if (smooth_.takeArrivals(&w, &h) <= 0) return;
+    capture_.gotFrame();
+    setTextureSize(w, h);
+    if (!shownCard_.empty()) {
+      shownCard_.clear();
+      panelDirty_ = true;
+    }
+  }
+
+  std::string smoothLabel() const {
+    if (!smoothFailed_.empty()) return "Not available";
+    if (settings_.smooth == 0) return "Off";
+    if (settings_.smooth == 1) return "On";
+    return "On, low delay";
+  }
+
   void drawPanel() {
     ui::PanelState st;
     st.settings = &settings_;
     st.screenShown = screenShown_;
     st.sourceLabel = capture_.sourceLabel();
     st.pictureLabel = capture_.pictureLabel();
+    st.smoothLabel = smoothLabel();
+    st.smoothOn = settings_.smooth != 0 && smoothFailed_.empty();
     const cap::DeviceInfo* d = capture_.current();
     char b[256];
     switch (capture_.state()) {
@@ -769,8 +836,17 @@ class App {
                  d ? cap::backendName(d->backend) : "", app::kDot,
                  d && d->backend != cap::Backend::Test ? audio_.status().c_str() : "no sound");
         st.detail = b;
-        snprintf(b, sizeof b, "%.0f fps on screen%s%.0f ms inside FrameGrab%s%.1f ms to unpack", stats_.fps, app::kDot,
-                 stats_.delay, app::kDot, stats_.convert);
+        if (smooth_.running()) {
+          const smooth::Stats& m = smoothStats_;
+          // GPU share: milliseconds of GPU work per second, over 10, is a percentage.
+          snprintf(b, sizeof b, "Smooth: %.0f fps from the card, %.0f in the headset%s%.0f ms behind%s%.0f%% of the GPU",
+                   m.newFps, m.outFps, app::kDot, m.behindMs, app::kDot, (m.searchMs * m.inFps + m.drawMs * m.outFps) / 10.0);
+        } else if (!smoothFailed_.empty()) {
+          snprintf(b, sizeof b, "Smooth motion isn't available: %s", smoothFailed_.c_str());
+        } else {
+          snprintf(b, sizeof b, "%.0f fps on screen%s%.0f ms inside FrameGrab%s%.1f ms to unpack", stats_.fps, app::kDot,
+                   stats_.delay, app::kDot, stats_.convert);
+        }
         st.hint = b;
         break;
       case State::Starting:
@@ -809,6 +885,9 @@ class App {
   audio::Loop audio_;
   std::string audioFor_;
   Rolling stats_;
+  smooth::Screen smooth_;
+  smooth::Stats smoothStats_;
+  std::string smoothFailed_;  // why the GPU can't do smooth motion, once it has said so
   vr::VROverlayHandle_t screen_ = 0, room_ = 0, bar_ = 0, laser_ = 0, dash_ = 0, thumb_ = 0;
   static constexpr float kLaserWidth = 0.006f;
   vr::HmdMatrix34_t anchor_{};    // the head when the screen was last recentred (the lights circle it)

@@ -501,7 +501,24 @@ int main(int argc, char** argv) {
     r.push(r.a, &p1);
     m.keep();
     r.push(r.a, &p2);
-    check(p2.duplicate, "an identical frame is taken as a repeat (still %.4f)", p2.still);
+    check(p2.duplicate, "an identical frame is taken as a repeat (%.4f of it changed)", p2.changed);
+    // One small thing moving in an otherwise still picture is a new picture, not a repeat (the test picture's bar).
+    std::vector<uint8_t> bar1 = r.a, bar2 = r.a;
+    for (int y = 500; y < 550; ++y)
+      for (int x = 0; x < 32; ++x)
+        for (int c = 0; c < 3; ++c) {
+          bar1[(size_t(y) * W + 900 + x) * 4 + c] = 255;
+          bar2[(size_t(y) * W + 916 + x) * 4 + c] = 255;
+        }
+    gpu::Motion::Pair p3;
+    r.push(bar1, &p3);
+    m.keep();
+    r.push(bar2, &p3);
+    check(!p3.duplicate, "but one small bar moving in a still picture is a new picture (%.4f changed)", p3.changed);
+    m.keep();
+    r.push(r.a, &p1);  // back to the still picture for what follows
+    m.keep();
+    r.push(r.a, &p2);
     m.keep();
     r.render(p1.slot, p2.slot, gpu::Motion::Between, 0.5f, r.out);
     int d = maxDiff(r.out.data(), r.a.data());

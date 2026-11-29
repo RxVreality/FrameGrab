@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <string>
 
+#include "motion.h"
+
 namespace gpu {
 
 class Uploader {
@@ -34,6 +36,11 @@ class Uploader {
 
   // Valve: call VR_Shutdown BEFORE destroying textures handed to SteamVR.
   void shutdown();
+
+  // The device, for other GPU work that hands its pictures to SteamVR (smooth motion). false before init().
+  bool device(Device* d) const;
+  // Shows an image made on that device, in TRANSFER_SRC_OPTIMAL with its pixels already written (Motion::render).
+  vr::EVROverlayError show(vr::VROverlayHandle_t o, VkImage img, uint32_t w, uint32_t h);
 
  private:
   struct Impl;

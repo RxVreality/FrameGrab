@@ -14,6 +14,7 @@ void Settings::clamp() {
   width = lim(width, 0.4f, 12.0f);
   height = lim(height, -2.0f, 2.0f);
   if (lights < 0 || lights > 2) lights = 0;
+  if (smooth < 0 || smooth > 2) smooth = 0;
 }
 
 bool Settings::load(const std::string& path) {
@@ -35,6 +36,7 @@ bool Settings::load(const std::string& path) {
     else if (k == "lights") lights = atoi(v.c_str());
     else if (k == "device") device = v;
     else if (k == "mode") mode = v;
+    else if (k == "smooth") smooth = v == "on" ? 1 : (v == "low delay" || v == "quick" ? 2 : 0);
     else if (k == "test_picture") testPicture = v == "1" || v == "yes" || v == "true";
   }
   clamp();
@@ -54,6 +56,7 @@ bool Settings::save(const std::string& path) const {
     f << "lights = " << lights << "\n";
     f << "device = " << device << "\n";
     f << "mode = " << mode << "\n";
+    f << "smooth = " << (smooth == 1 ? "on" : (smooth == 2 ? "low delay" : "off")) << "\n";
     f << "test_picture = " << (testPicture ? "yes" : "no") << "\n";
     if (!f) return false;
   }

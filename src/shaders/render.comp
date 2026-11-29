@@ -24,6 +24,7 @@ layout(push_constant) uniform P {
   float e0, e1;     // where the best match is worse than e0 it starts leaning on the nearer frame, fully at e1
   float zeroBias;   // extra cost of the spot's own motion over "didn't move" (ties stay still)
   float cornerBias; // extra cost of a neighbouring block's motion over this spot's own
+  float aheadStill; // guessing ahead: extra cost of "didn't move" over the spot's own motion
 } pc;
 
 vec2 inv;
@@ -78,9 +79,12 @@ void main() {
   vec2 c00, c10, c01, c11;
   vec2 v0 = fieldAt(X, c00, c10, c01, c11);
   vec2 vm = fieldAt(X - back * v0, c00, c10, c01, c11);
-  // Still first: where nothing tells the candidates apart (flat colour), nothing moves.
+  // Between frames, ties stay still: where nothing tells the candidates apart (flat colour), nothing moves. Guessing
+  // ahead can't tell a flat area that moved from one that didn't (both frames agree either way), so there it follows
+  // the measured motion unless staying still is clearly better.
   vec2 cand[6] = vec2[](vec2(0.0), vm, c00, c10, c01, c11);
-  float bias[6] = float[](0.0, pc.zeroBias, pc.cornerBias, pc.cornerBias, pc.cornerBias, pc.cornerBias);
+  float bias[6] = float[](ahead ? pc.aheadStill : 0.0, ahead ? 0.0 : pc.zeroBias, pc.cornerBias, pc.cornerBias,
+                          pc.cornerBias, pc.cornerBias);
   vec2 best = vec2(0.0);
   float bestCost = 1e30, bestRaw = 1.0;
   for (int i = 0; i < 6; ++i) {

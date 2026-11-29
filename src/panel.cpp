@@ -149,8 +149,10 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
   buttons_.push_back({"lights", lights[s.lights], x0 + 2 * (w3 + gap), y1, w3, bh, s.lights > 0});
   buttons_.push_back({"picture", st.pictureLabel, x0, y2, w2, bh});
   buttons_.push_back({"source", st.sourceLabel, x0 + w2 + gap, y2, w2, bh});
-  buttons_.push_back({"screen", st.screenShown ? "Hide screen" : "Show screen", x0, y3, w2, bh, !st.screenShown});
-  buttons_.push_back({"quit", "Quit", x0 + w2 + gap, y3, w2, bh});
+  buttons_.push_back({"smooth", st.smoothLabel, x0, y3, w3, bh, st.smoothOn});
+  buttons_.push_back({"screen", st.screenShown ? "Hide screen" : "Show screen", x0 + (w3 + gap), y3, w3, bh,
+                      !st.screenShown});
+  buttons_.push_back({"quit", "Quit", x0 + 2 * (w3 + gap), y3, w3, bh});
 
   for (const Button& b : buttons_) {
     bool hot = b.id == hover_, down = b.id == pressed_;
@@ -165,10 +167,12 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
     cairo_stroke(c);
     rgb(c, down ? kBg : kText);
     double ty = b.y + b.h / 2 + 12;
-    if (b.id == "source" || b.id == "picture") {
+    if (b.id == "source" || b.id == "picture" || b.id == "smooth") {
+      const char* caption = b.id == "source"    ? "Picture from (press for next)"
+                            : b.id == "picture" ? "Picture (press for sharper or smoother)"
+                                                : "Smooth motion (press to change)";
       rgb(c, down ? kBg : kDim);
-      text(c, b.id == "source" ? "Picture from (press for next)" : "Picture (press for sharper or smoother)", b.x + 28,
-           b.y + 40, 22, false, -1, b.w - 56);
+      text(c, caption, b.x + 28, b.y + 40, 22, false, -1, b.w - 56);
       rgb(c, down ? kBg : kText);
       text(c, b.label, b.x + 28, b.y + 82, 32, true, -1, b.w - 56);
     } else {

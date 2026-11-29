@@ -42,13 +42,13 @@ struct Buf {
 struct SearchPC {
   float full[2], texel[2], coarseBlock[2], beforeBlock[2];
   int32_t flags, range;
-  float lambda, stillBias, badCost;
+  float lambda, stillBias, badCost, changeCost;
 };
 struct RenderPC {
   float full[2], blockPx[2];
   float t;
   int32_t mode;
-  float e0, e1, zeroBias, cornerBias;
+  float e0, e1, zeroBias, cornerBias, aheadStill;
 };
 struct ShrinkPC {
   int32_t fromColour;
@@ -79,7 +79,7 @@ struct Motion::Impl {
   Slot slots[kSlots];
   Img tmp[kLevels];  // the search's answers at each level
   Img out[kOut];
-  bool outInit[kOut] = {};
+  VkImageLayout outLayout[kOut] = {VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_UNDEFINED};
   int nextOut = 0;
   Img dummy;  // bound where a shader's image isn't used this time
   Buf staging, stats, readback;
@@ -349,7 +349,7 @@ struct Motion::Impl {
     fence = VK_NULL_HANDLE;
     cmdPool = VK_NULL_HANDLE;
     cmd = VK_NULL_HANDLE;
-    for (bool& b : outInit) b = false;
+    for (VkImageLayout& l : outLayout) l = VK_IMAGE_LAYOUT_UNDEFINED;
     nextOut = 0;
     incoming = 0;
     newest = -1;
@@ -470,7 +470,7 @@ bool Motion::init(const Device& d, uint32_t w, uint32_t h, std::string* err) {
       return fail("out of GPU memory");
   if (!m.makeImg(m.dummy, 1, 1, VK_FORMAT_R16G16B16A16_SFLOAT, storage)) return fail("out of GPU memory");
   if (!m.makeBuf(m.staging, VkDeviceSize(w) * h * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) ||
-      !m.makeBuf(m.stats, 16, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT))
+      !m.makeBuf(m.stats, 20, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT))
     return fail("out of memory for the upload buffer");
 
   VkCommandPoolCreateInfo cpc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -558,7 +558,7 @@ bool Motion::push(Pair* out, std::string* err) {
   bool compare = m.newest >= 0 && m.newest != m.incoming;
   if (compare) {
     Impl::Slot& ref = m.slots[m.newest];
-    vkCmdFillBuffer(m.cmd, m.stats.buf, 0, 16, 0);
+    vkCmdFillBuffer(m.cmd, m.stats.buf, 0, 20, 0);
     m.fullBarrier();
     bool haveBefore = ref.ref >= 0;
     const int f = m.finest();
@@ -582,6 +582,7 @@ bool Motion::push(Pair* out, std::string* err) {
       pc.lambda = m.tune.lambda;
       pc.stillBias = m.tune.stillBias;
       pc.badCost = m.tune.badCost;
+      pc.changeCost = m.tune.changeCost;
       VkDescriptorSet ds = m.set({{0, ref.lum[l].view, VK_IMAGE_LAYOUT_GENERAL, VK_NULL_HANDLE},
                                   {1, s.lum[l].view, VK_IMAGE_LAYOUT_GENERAL, VK_NULL_HANDLE},
                                   {6, haveCoarse ? m.tmp[l + 1].view : m.dummy.view, VK_IMAGE_LAYOUT_GENERAL, VK_NULL_HANDLE},
@@ -609,7 +610,9 @@ bool Motion::push(Pair* out, std::string* err) {
     r2.still = float(st[0] / 4096.0 / blocks);
     r2.left = float(st[1] / 4096.0 / blocks);
     r2.bad = float(st[2] / blocks);
-    r2.duplicate = r2.still < m.tune.duplicateBelow;
+    r2.changed = float(st[4] / blocks);
+    // A repeat changes nothing anywhere. A small change (a moving bar, a ticking timer) is still a new picture.
+    r2.duplicate = r2.changed <= m.tune.duplicateBelow;
     r2.cut = !r2.duplicate && r2.bad > m.tune.cutBad && r2.left > m.tune.cutLeft;
   }
   if (out) *out = r2;
@@ -622,7 +625,7 @@ void Motion::keep() {
   p->incoming = (p->incoming + 1) % kSlots;
 }
 
-VkImage Motion::render(int a, int b, Mode mode, float t, double* gpuMs, std::string* err) {
+VkImage Motion::render(int a, int b, Mode mode, float t, double* gpuMs, std::string* err, VkImageLayout layout) {
   Impl& m = *p;
   if (!ready() || a < 0 || a >= kSlots || !m.slots[a].picInit) {
     if (err) *err = "nothing to draw yet";
@@ -644,8 +647,7 @@ VkImage Motion::render(int a, int b, Mode mode, float t, double* gpuMs, std::str
     if (err) *err = "vkBeginCommandBuffer failed";
     return VK_NULL_HANDLE;
   }
-  m.layout(o.img, m.outInit[oi] ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
-           VK_IMAGE_LAYOUT_GENERAL);
+  m.layout(o.img, m.outLayout[oi], VK_IMAGE_LAYOUT_GENERAL);
   RenderPC pc{};
   pc.full[0] = float(m.w);
   pc.full[1] = float(m.h);
@@ -657,6 +659,7 @@ VkImage Motion::render(int a, int b, Mode mode, float t, double* gpuMs, std::str
   pc.e1 = m.tune.e1;
   pc.zeroBias = m.tune.zeroBias;
   pc.cornerBias = m.tune.cornerBias;
+  pc.aheadStill = m.tune.aheadStill;
   VkDescriptorSet ds = m.set({{0, A.pic.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_NULL_HANDLE},
                               {1, B.pic.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_NULL_HANDLE},
                               {2, A.lum[0].view, VK_IMAGE_LAYOUT_GENERAL, VK_NULL_HANDLE},
@@ -667,9 +670,9 @@ VkImage Motion::render(int a, int b, Mode mode, float t, double* gpuMs, std::str
                                VK_NULL_HANDLE},
                               {8, o.view, VK_IMAGE_LAYOUT_GENERAL, VK_NULL_HANDLE}});
   m.dispatch(m.render, ds, &pc, sizeof pc, up(m.w, 2), up(m.h, 2));  // a thread per 2x2 pixels
-  m.layout(o.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+  m.layout(o.img, VK_IMAGE_LAYOUT_GENERAL, layout);
   if (!m.finish(gpuMs, err)) return VK_NULL_HANDLE;
-  m.outInit[oi] = true;
+  m.outLayout[oi] = layout;
   m.nextOut = (oi + 1) % kOut;
   return o.img;
 }
@@ -681,12 +684,20 @@ bool Motion::readback(VkImage img, uint8_t* rgba, std::string* err) {
     if (err) *err = "out of memory for the readback buffer";
     return false;
   }
+  int oi = -1;
+  for (int i = 0; i < kOut; ++i)
+    if (m.out[i].img == img) oi = i;
+  if (oi < 0 || m.outLayout[oi] == VK_IMAGE_LAYOUT_UNDEFINED) {
+    if (err) *err = "not an image render() returned";
+    return false;
+  }
   if (!m.begin()) return false;
+  m.layout(img, m.outLayout[oi], VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   VkBufferImageCopy r{};
   r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   r.imageExtent = {m.w, m.h, 1};
   vkCmdCopyImageToBuffer(m.cmd, img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m.readback.buf, 1, &r);
-  m.fullBarrier();
+  m.layout(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m.outLayout[oi]);
   if (!m.finish(nullptr, err)) return false;
   memcpy(rgba, m.readback.mapped, size_t(m.w) * m.h * 4);
   return true;

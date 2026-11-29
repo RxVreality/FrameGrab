@@ -20,6 +20,7 @@ layout(set = 0, binding = 9) buffer Stats {
   uint left;    // sum of the best cost, x 4096
   uint bad;     // blocks whose best is still bad
   uint blocks;
+  uint changed; // blocks that changed at all: none means the same picture again
 } stats;
 layout(push_constant) uniform P {
   vec2 full;         // the full picture, pixels
@@ -33,6 +34,7 @@ layout(push_constant) uniform P {
   float lambda;      // extra cost per full-size pixel away from the predicted motion
   float stillBias;   // taken off the cost of "didn't move", so still things stay still
   float badCost;     // a block whose best cost is above this counts as bad
+  float changeCost;  // a block whose "if still" cost is above this has changed
 } pc;
 
 shared float red[8 * 64];
@@ -171,6 +173,7 @@ void main() {
       atomicAdd(stats.still, uint(zeroRaw * 4096.0));
       atomicAdd(stats.left, uint(bestRaw * 4096.0));
       if (bestRaw > pc.badCost) atomicAdd(stats.bad, 1u);
+      if (zeroRaw > pc.changeCost) atomicAdd(stats.changed, 1u);
       atomicAdd(stats.blocks, 1u);
     }
   }

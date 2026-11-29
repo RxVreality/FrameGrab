@@ -26,6 +26,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -70,6 +71,8 @@ struct World {
   std::map<uint64_t, Overlay> overlays;
   std::map<std::string, uint64_t> keys;
   uint64_t next = kFirstOther;
+  int probeBar = 0;            // this many more screen textures get the test picture's moving bar measured
+  std::vector<double> barX;    // where its middle was in each, in pixels
   std::string wantShot;  // overlay key whose next texture gets saved under shotName
   std::string shotName;
   // The right controller, as the scenario holds it.
@@ -144,6 +147,32 @@ bool sysPollEvent(void*, vr::VREvent_t* ev, uint32_t) {
   memset(ev, 0, sizeof *ev);
   ev->eventType = vr::VREvent_Quit;
   return true;
+}
+
+// The simulated headset refreshes FAKE_STEAMVR_HZ times a second (90, like the Frame's home, unless set).
+double hz() {
+  static double v = [] {
+    const char* e = std::getenv("FAKE_STEAMVR_HZ");
+    double h = e ? atof(e) : 0;
+    return h > 20 ? h : 90.0;
+  }();
+  return v;
+}
+const auto g_start = std::chrono::steady_clock::now();
+bool sysVsync(void*, float* since, uint64_t* counter) {
+  double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_start).count();
+  double T = 1.0 / hz(), n = std::floor(t / T);
+  if (since) *since = float(t - n * T);
+  if (counter) *counter = uint64_t(n);
+  return true;
+}
+float sysFloat(void*, vr::TrackedDeviceIndex_t dev, vr::ETrackedDeviceProperty prop, vr::ETrackedPropertyError* err) {
+  if (dev == vr::k_unTrackedDeviceIndex_Hmd && prop == vr::Prop_DisplayFrequency_Float) {
+    if (err) *err = vr::TrackedProp_Success;
+    return float(hz());
+  }
+  if (err) *err = vr::TrackedProp_UnknownProperty;
+  return 0;
 }
 
 // ---------------------------------------------------------------- IVROverlay
@@ -353,6 +382,82 @@ void saveTexture(const vr::VRVulkanTextureData_t& t, const std::string& name) {
   vkFreeMemory(dev, bm, nullptr);
 }
 
+// One row of a texture, read back the way the compositor would, as RGBA.
+std::vector<uint8_t> readRow(const vr::VRVulkanTextureData_t& t, uint32_t row) {
+  std::vector<uint8_t> out;
+  auto dev = reinterpret_cast<VkDevice>(t.m_pDevice);
+  auto queue = reinterpret_cast<VkQueue>(t.m_pQueue);
+  auto pd = reinterpret_cast<VkPhysicalDevice>(t.m_pPhysicalDevice);
+  VkBufferCreateInfo bc{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bc.size = VkDeviceSize(t.m_nWidth) * 4;
+  bc.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  VkBuffer buf = VK_NULL_HANDLE;
+  if (vkCreateBuffer(dev, &bc, nullptr, &buf) != VK_SUCCESS) return out;
+  VkMemoryRequirements r;
+  vkGetBufferMemoryRequirements(dev, buf, &r);
+  VkPhysicalDeviceMemoryProperties mem;
+  vkGetPhysicalDeviceMemoryProperties(pd, &mem);
+  uint32_t type = 0;
+  const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  for (uint32_t i = 0; i < mem.memoryTypeCount; ++i)
+    if ((r.memoryTypeBits & (1u << i)) && (mem.memoryTypes[i].propertyFlags & want) == want) {
+      type = i;
+      break;
+    }
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize = r.size;
+  ai.memoryTypeIndex = type;
+  VkDeviceMemory bm = VK_NULL_HANDLE;
+  vkAllocateMemory(dev, &ai, nullptr, &bm);
+  vkBindBufferMemory(dev, buf, bm, 0);
+  VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pc.queueFamilyIndex = t.m_nQueueFamilyIndex;
+  VkCommandPool pool = VK_NULL_HANDLE;
+  vkCreateCommandPool(dev, &pc, nullptr, &pool);
+  VkCommandBufferAllocateInfo ca{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  ca.commandPool = pool;
+  ca.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+  ca.commandBufferCount = 1;
+  VkCommandBuffer cmd = VK_NULL_HANDLE;
+  vkAllocateCommandBuffers(dev, &ca, &cmd);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  vkBeginCommandBuffer(cmd, &bi);
+  VkBufferImageCopy copy{};
+  copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  copy.imageOffset = {0, int32_t(row), 0};
+  copy.imageExtent = {t.m_nWidth, 1, 1};
+  vkCmdCopyImageToBuffer(cmd, reinterpret_cast<VkImage>(t.m_nImage), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buf, 1, &copy);
+  vkEndCommandBuffer(cmd);
+  VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VkFence fence = VK_NULL_HANDLE;
+  vkCreateFence(dev, &fc, nullptr, &fence);
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1;
+  si.pCommandBuffers = &cmd;
+  vkQueueSubmit(queue, 1, &si, fence);
+  vkWaitForFences(dev, 1, &fence, VK_TRUE, 2000000000ull);
+  void* mapped = nullptr;
+  vkMapMemory(dev, bm, 0, VK_WHOLE_SIZE, 0, &mapped);
+  out.assign(static_cast<uint8_t*>(mapped), static_cast<uint8_t*>(mapped) + size_t(t.m_nWidth) * 4);
+  vkUnmapMemory(dev, bm);
+  vkDestroyFence(dev, fence, nullptr);
+  vkDestroyCommandPool(dev, pool, nullptr);
+  vkDestroyBuffer(dev, buf, nullptr);
+  vkFreeMemory(dev, bm, nullptr);
+  return out;
+}
+
+// The middle of the test picture's moving bar (src/capture_test.cpp: white, 32 px wide, rows 730-779), or -1.
+double barMiddle(const std::vector<uint8_t>& row) {
+  int first = -1, last = -1;
+  for (size_t x = 0; x * 4 < row.size(); ++x)
+    if (row[x * 4] > 128 && row[x * 4 + 1] > 128 && row[x * 4 + 2] > 128) {
+      if (first < 0) first = int(x);
+      last = int(x);
+    }
+  return first < 0 ? -1 : (first + last) / 2.0;
+}
+
 vr::EVROverlayError ovTexture(void*, vr::VROverlayHandle_t h, const vr::Texture_t* tex) {
   if (tex->eType != vr::TextureType_Vulkan) {
     ++g_failures;
@@ -365,6 +470,7 @@ vr::EVROverlayError ovTexture(void*, vr::VROverlayHandle_t h, const vr::Texture_
     say("FAIL a Vulkan texture with something missing");
   }
   std::string shot;
+  bool probe = false;
   {
     std::lock_guard<std::mutex> lock(g.m);
     Overlay& o = g.overlays[h];
@@ -375,6 +481,14 @@ vr::EVROverlayError ovTexture(void*, vr::VROverlayHandle_t h, const vr::Texture_
       shot = g.shotName;
       g.wantShot.clear();
     }
+    probe = g.probeBar > 0 && o.key == "framegrab.screen" && vk.m_nWidth == 1920 && vk.m_nHeight == 1080;
+  }
+  if (probe) {
+    // Row 735: through the bar, above the words under it.
+    double x = barMiddle(readRow(vk, 735));
+    std::lock_guard<std::mutex> lock(g.m);
+    g.barX.push_back(x);
+    --g.probeBar;
   }
   if (!shot.empty()) saveTexture(vk, shot);
   return vr::VROverlayError_None;
@@ -460,6 +574,8 @@ vr::EVRInputError inHaptic(void*, vr::VRActionHandle_t, float, float, float, flo
 void fillInterfaces() {
   FILL(g_system, IVRSystem, GetDeviceToAbsoluteTrackingPose, sysPoses);
   FILL(g_system, IVRSystem, PollNextEvent, sysPollEvent);
+  FILL(g_system, IVRSystem, GetTimeSinceLastVsync, sysVsync);
+  FILL(g_system, IVRSystem, GetFloatTrackedDeviceProperty, sysFloat);
   FILL(g_overlay, IVROverlay, FindOverlay, ovFind);
   FILL(g_overlay, IVROverlay, CreateOverlay, ovCreate);
   FILL(g_overlay, IVROverlay, CreateDashboardOverlay, ovDashboard);
@@ -533,7 +649,7 @@ void click(double x, double y) {
 }
 
 // Middles of the panel's buttons (src/panel.cpp lays them out on a 1200 x 760 panel).
-constexpr double kRow1 = 316 + 55, kRow2 = 446 + 55;  // row 3 (Hide, Quit) isn't pressed here
+constexpr double kRow1 = 316 + 55, kRow2 = 446 + 55, kRow3 = 576 + 55;
 double col3(int i) { return 40 + i * ((1120 - 40) / 3.0 + 20) + (1120 - 40) / 6.0; }
 double col2(int i) { return 40 + i * ((1120 - 20) / 2.0 + 20) + (1120 - 20) / 4.0; }
 
@@ -568,6 +684,56 @@ void aimAt(P3 p, P3 t) {
   for (int r = 0; r < 3; ++r) g.aim.m[r][0] = x[r], g.aim.m[r][1] = y[r], g.aim.m[r][2] = z[r];
   g.aim.m[0][3] = p.x, g.aim.m[1][3] = p.y, g.aim.m[2][3] = p.z;
   g.handValid = true;
+}
+
+// Presses Smooth motion, then checks what reaches SteamVR: as many pictures as the headset has refreshes, and the test
+// picture's bar (16 pixels a frame at 60 fps) moving the same small step in every picture, 16 x 60 / 90 = 10.7 pixels
+// at 90 Hz, instead of 16 in two pictures out of three and 0 in the third.
+void smoothCheck(const char* which, int press) {
+  (void)press;
+  click(col3(0), kRow3);
+  wait(2500);  // started, and the delay settled
+  double fps = fpsOver(2000);
+  char what[160];
+  snprintf(what, sizeof what, "smooth motion %s: a picture for each of the headset's %.0f refreshes a second", which, hz());
+  check(fps > hz() * 0.9 && fps < hz() * 1.1, what, fps);
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    g.barX.clear();
+    g.probeBar = 45;
+  }
+  waitFor(4000, [] { return g.probeBar <= 0; });
+  std::vector<double> xs;
+  {
+    std::lock_guard<std::mutex> lock(g.m);
+    xs = g.barX;
+    g.probeBar = 0;
+  }
+  const double step = 16.0 * 60.0 / hz();
+  int steps = 0, even = 0, between = 0, found = 0;
+  std::string list;
+  for (size_t i = 0; i < xs.size(); ++i) {
+    char b[16];
+    snprintf(b, sizeof b, " %.0f", xs[i]);
+    list += b;
+    if (xs[i] < 0) continue;
+    ++found;
+    double phase = std::fmod(xs[i] - 16.0, 16.0);  // 0 where a frame puts it
+    if (phase > 2.0 && phase < 14.0) ++between;
+    if (i == 0 || xs[i - 1] < 0) continue;
+    double d = xs[i] - xs[i - 1];
+    if (d < -100) continue;  // the bar went back to the left edge
+    ++steps;
+    if (std::fabs(d - step) < 2.5) ++even;
+  }
+  say("     bar middles:%s", list.c_str());
+  snprintf(what, sizeof what, "smooth motion %s: the bar is in %d of %zu pictures", which, found, xs.size());
+  check(found >= int(xs.size()) - 2 && xs.size() >= 40, what, found);
+  snprintf(what, sizeof what, "smooth motion %s: %d pictures put it between two frames' places", which, between);
+  check(between >= found / 2, what, between);
+  snprintf(what, sizeof what, "smooth motion %s: it moves the same %.1f pixels a picture in %d of %d steps", which, step,
+           even, steps);
+  check(steps > 0 && even >= steps * 0.85, what, steps ? double(even) / steps : 0);
 }
 
 void scenarioScreen() {
@@ -626,6 +792,16 @@ void scenarioScreen() {
   wait(1500);
   fps = fpsOver(2000);
   check(fps > 50 && fps < 70, "and again goes back to 60", fps);
+
+  // Smooth motion (row 3, left): a picture for every refresh, with the bar between the places frames put it.
+  smoothCheck("on", 0);
+  shoot("framegrab.screen", "screen-smooth");
+  shoot("framegrab.dashboard", "panel-smooth");
+  smoothCheck("low delay", 1);
+  click(col3(0), kRow3);  // and off again
+  wait(1500);
+  fps = fpsOver(2000);
+  check(fps > 50 && fps < 70, "smooth motion off: back to the card's 60 frames a second", fps);
 
   click(col3(2), kRow1);  // Lights
   wait(300);

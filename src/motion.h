@@ -42,6 +42,7 @@ class Motion {
     float still = 0;         // average brightness change, 0..1, if nothing had moved
     float left = 0;          // average change left after following the motion
     float bad = 0;           // share of blocks that found no good match
+    float changed = 0;       // share of blocks that changed at all
     double gpuMs = 0;
   };
 
@@ -62,9 +63,11 @@ class Motion {
   bool push(Pair* out, std::string* err);
   // The pushed frame becomes the newest kept one. A frame that isn't kept (a repeat) is simply overwritten next time.
   void keep();
-  // Draws a picture into the next of three output images and returns it in TRANSFER_SRC_OPTIMAL, as SteamVR wants.
-  // Between/Ahead need b to have been pushed right after a was kept; Copy shows a.
-  VkImage render(int a, int b, Mode m, float t, double* gpuMs, std::string* err);
+  // Draws a picture into the next of three output images and returns it in `layout` (TRANSFER_SRC_OPTIMAL is what
+  // SteamVR wants; SHADER_READ_ONLY_OPTIMAL suits a draw pass that samples it). Between/Ahead need b to have been
+  // pushed right after a was kept; Copy shows a.
+  VkImage render(int a, int b, Mode m, float t, double* gpuMs, std::string* err,
+                 VkImageLayout layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
   // Copies an image render() returned back to the CPU (w*h*4 RGBA). For tests.
   bool readback(VkImage img, uint8_t* rgba, std::string* err);
 
@@ -80,7 +83,9 @@ class Motion {
     float e0 = 0.06f, e1 = 0.18f;  // render: lean on the nearer frame between these match errors
     float zeroBias = 0.0015f;    // render: extra cost of the spot's motion over "didn't move" (ties stay still)
     float cornerBias = 0.004f;   // render: extra cost of a neighbouring block's motion
-    float duplicateBelow = 0.0025f;  // push: a frame this close to the last one is a repeat
+    float aheadStill = 0.01f;    // render, guessing ahead: extra cost of "didn't move" over the measured motion
+    float changeCost = 0.004f;       // search: a block changed more than this (about 1 step in 255) has changed
+    float duplicateBelow = 0.0005f;  // push: a frame where no more than this share of blocks changed is a repeat
     float cutBad = 0.3f, cutLeft = 0.04f;  // push: this many bad blocks and this much left over is a scene change
   };
   Tuning& tuning();

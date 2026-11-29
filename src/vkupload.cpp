@@ -341,4 +341,31 @@ void Uploader::shutdown() {
   p->pd = VK_NULL_HANDLE;
 }
 
+bool Uploader::device(Device* d) const {
+  if (!ready() || !d) return false;
+  d->inst = p->inst;
+  d->pd = p->pd;
+  d->dev = p->dev;
+  d->queue = p->queue;
+  d->family = p->family;
+  return true;
+}
+
+vr::EVROverlayError Uploader::show(vr::VROverlayHandle_t o, VkImage img, uint32_t w, uint32_t h) {
+  if (!ready() || !img) return vr::VROverlayError_RequestFailed;
+  vr::VRVulkanTextureData_t vk{};
+  vk.m_nImage = (uint64_t)img;
+  vk.m_pDevice = (VkDevice_T*)p->dev;
+  vk.m_pPhysicalDevice = (VkPhysicalDevice_T*)p->pd;
+  vk.m_pInstance = (VkInstance_T*)p->inst;
+  vk.m_pQueue = (VkQueue_T*)p->queue;
+  vk.m_nQueueFamilyIndex = p->family;
+  vk.m_nWidth = w;
+  vk.m_nHeight = h;
+  vk.m_nFormat = VK_FORMAT_R8G8B8A8_UNORM;
+  vk.m_nSampleCount = 1;
+  vr::Texture_t tex{&vk, vr::TextureType_Vulkan, vr::ColorSpace_Auto};
+  return vr::VROverlay()->SetOverlayTexture(o, &tex);
+}
+
 }  // namespace gpu
