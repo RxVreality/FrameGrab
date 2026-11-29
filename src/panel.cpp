@@ -34,6 +34,9 @@ void text(cairo_t* c, const std::string& s, double x, double y, double size, boo
   double tx = align < 0 ? x : (align == 0 ? x - e.x_advance / 2 : x - e.x_advance);
   cairo_move_to(c, tx, y);
   cairo_show_text(c, s.c_str());
+  // show_text leaves the pen at the end of the text, and the next cairo_arc would draw a line from there to its start
+  // (seen in the headset 2026-11-29: a stray amber line from the panel's last line to the close mark).
+  cairo_new_path(c);
 }
 
 // Splits text into lines no wider than maxW.
@@ -226,6 +229,7 @@ void Layer::draw(Canvas& cv, const LayerState& st) {
   if (st.gear || st.open) {
     double r = 46 * s, cx = W - 84 * s, cy = 84 * s;
     bool hot = hover_ == "gear";
+    cairo_new_path(c);  // a circle on its own, never joined to whatever was drawn last
     cairo_arc(c, cx, cy, r, 0, 2 * M_PI);
     rgb(c, kBg, st.open ? 0.0 : 0.72);
     cairo_fill_preserve(c);
