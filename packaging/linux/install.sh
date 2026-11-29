@@ -46,8 +46,8 @@ put uninstall.sh 755
 put framegrab.png 644
 put LICENSE 644
 put THIRD_PARTY_NOTICES.md 644
-rm -rf "$APP/fonts"
-cp -R "$HERE/fonts" "$APP/"
+rm -rf "$APP/fonts" "$APP/input"
+cp -R "$HERE/fonts" "$HERE/input" "$APP/"
 
 # Both name the install folder in full: SteamVR and the dashboard start the program from somewhere else.
 sed "s|@APP@|$APP|g" "$HERE/framegrab.vrmanifest.in" > "$APP/framegrab.vrmanifest"
