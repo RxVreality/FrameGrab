@@ -1,0 +1,4 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// The block search for a GPU without subgroup adds: shared memory only.
+#include "search.glsl"

@@ -75,6 +75,8 @@ struct Renderer::Impl {
 
   Image video, layer, blank;
   bool haveVideo = false, layerOn = false;
+  VkImageView shown = VK_NULL_HANDLE;   // showImage(): drawn in place of the video
+  bool steady = false, mailboxOk = false;
 
   // ---------------------------------------------------------------- memory helpers
 
@@ -227,10 +229,10 @@ struct Renderer::Impl {
       vkGetPhysicalDeviceSurfacePresentModesKHR(d.physical, surface, &m, nullptr);
       std::vector<VkPresentModeKHR> ms(m);
       vkGetPhysicalDeviceSurfacePresentModesKHR(d.physical, surface, &m, ms.data());
-      presentMode = VK_PRESENT_MODE_FIFO_KHR;
       for (auto pm : ms)
-        if (pm == VK_PRESENT_MODE_MAILBOX_KHR) presentMode = pm;
+        if (pm == VK_PRESENT_MODE_MAILBOX_KHR) mailboxOk = true;
     }
+    presentMode = mailboxOk && !steady ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
 
     VkSwapchainCreateInfoKHR sc{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     sc.surface = surface;
@@ -484,6 +486,14 @@ Renderer::~Renderer() {
 }
 
 const Device& Renderer::device() const { return p->d; }
+
+void Renderer::showImage(VkImageView view) { p->shown = view; }
+
+void Renderer::setSteady(bool on) {
+  if (on == p->steady) return;
+  p->steady = on;
+  if (p->mailboxOk) p->stale = true;  // a new swapchain with the other present mode, before the next present
+}
 uint32_t Renderer::width() const { return p->extent.width; }
 uint32_t Renderer::height() const { return p->extent.height; }
 const char* Renderer::presentModeName() const {
@@ -686,7 +696,8 @@ bool Renderer::present() {
   // their output by pointing binding 0 below at it.
 
   VkDescriptorImageInfo img[2]{};
-  img[0] = {r.sampler, r.haveVideo ? r.video.view : r.blank.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  img[0] = {r.sampler, r.shown ? r.shown : (r.haveVideo ? r.video.view : r.blank.view),
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   bool layer = r.layerOn && r.layer.view;
   img[1] = {r.sampler, layer ? r.layer.view : r.blank.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   VkWriteDescriptorSet wr[2]{};

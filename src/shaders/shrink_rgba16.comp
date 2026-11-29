@@ -1,0 +1,5 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Brightness pyramid in four-channel half floats, which every GPU can write.
+#define LUMA_FORMAT rgba16f
+#include "shrink.glsl"

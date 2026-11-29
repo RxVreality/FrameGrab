@@ -161,6 +161,7 @@ void Layer::draw(Canvas& cv, const LayerState& st) {
         {"picture", "Picture (press for sharper or smoother)", st.pictureLabel, false},
         {"source", "Picture from (press for next)", st.sourceLabel, false},
         {"sound", "Sound (press to turn on or off)", st.soundLabel, st.soundOn},
+        {"smooth", "Smooth motion (press to change)", st.smoothLabel, st.smoothOn},
         {"quit", "", "Quit FrameGrab", false},
     };
     int n = int(sizeof rows / sizeof rows[0]);

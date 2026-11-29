@@ -10,6 +10,7 @@ struct Settings {
   std::string mode;    // the Picture choice for it (Mode::key), empty for the best one
   bool testPicture = false;
   bool sound = true;
+  int smooth = 0;  // smooth motion: 0 off, 1 on, 2 on with low delay (guesses ahead instead of waiting)
 
   bool load(const std::string& path);
   bool save(const std::string& path) const;

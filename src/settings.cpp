@@ -28,6 +28,7 @@ bool Settings::load(const std::string& path) {
     else if (k == "mode") mode = v;
     else if (k == "test_picture") testPicture = yes(v);
     else if (k == "sound") sound = yes(v);
+    else if (k == "smooth") smooth = v == "on" ? 1 : (v == "low delay" ? 2 : 0);
   }
   return true;
 }
@@ -42,6 +43,7 @@ bool Settings::save(const std::string& path) const {
     f << "mode = " << mode << "\n";
     f << "test_picture = " << (testPicture ? "yes" : "no") << "\n";
     f << "sound = " << (sound ? "on" : "off") << "\n";
+    f << "smooth = " << (smooth == 1 ? "on" : (smooth == 2 ? "low delay" : "off")) << "\n";
     if (!f) return false;
   }
   return std::rename(tmp.c_str(), path.c_str()) == 0;
