@@ -84,6 +84,7 @@ int main(int argc, char** argv) {
     const char *head, *detail, *hint, *source, *picture, *sound;
     const char* hover;
     const char* smooth = "Off";
+    bool plain = false;  // FrameGrab's dark background instead of the test picture
   } cases[] = {
       {"window-gear", true, false, true, "", "", "", "", "", "", "gear"},
       {"window-settings-live", true, true, true, "Live: MACROSILICON WARRKY USB 3.0", "1360x768 60 fps MJPEG  .  direct USB",
@@ -95,10 +96,17 @@ int main(int argc, char** argv) {
       {"window-settings-searching", false, true, false, "No capture card found", "Plug it into the Frame's USB-C port.",
        "The picture comes up by itself once it's plugged in.", "Looking for a capture card", "Best for the card",
        "On (the card's sound plays when there is one)", ""},
+      // The README's picture of the panel: what it showed during a real game on a Frame (the numbers are from that
+      // run's log), over a plain background so nothing shows through. docs/settings.png is its right half.
+      {"readme-settings", false, true, true, "Live: MACROSILICON WARRKY USB 3.0", "1360x768 60 fps MJPEG  .  direct USB",
+       "Smooth: 60 fps in, 90 out  .  23 ms behind  .  9% of the GPU  .  0.2 ms to sharpen",
+       "MACROSILICON WARRKY USB 3.0", "1360x768  .  60 fps  (smoothest)", "on (48 kHz, 2 channels)", "",
+       "On, low delay", true},
   };
   for (auto& k : cases) {
     ui::Canvas pic(1920, 1080);
-    cairo_set_source_surface(pic.cr(), cairo_get_target(frame.cr()), 0, 0);
+    if (k.plain) cairo_set_source_rgb(pic.cr(), 11 / 255.0, 12 / 255.0, 17 / 255.0);
+    else cairo_set_source_surface(pic.cr(), cairo_get_target(frame.cr()), 0, 0);
     cairo_paint(pic.cr());
     ui::Canvas layer(1920, 1080);
     ui::Layer l;
