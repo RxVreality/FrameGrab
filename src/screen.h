@@ -10,7 +10,6 @@ namespace screen {
 struct Settings {
   std::string device;  // the card picked last time (its name), so it's picked again
   std::string mode;    // the Picture choice for it (Mode::key), empty for the best one
-  bool testPicture = false;
   bool sound = true;
   int sharpen = 2;  // 0 Off .. 3 Strong (fx::sharpenFor); 2 = Medium, fx::kSharpenDefault
   int smooth = 0;  // smooth motion: 0 off, 1 on, 2 on with low delay (guesses ahead instead of waiting)

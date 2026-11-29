@@ -93,7 +93,7 @@ int main(int argc, char** argv) {
        "1360x768 60 fps MJPEG  .  direct USB", "Smooth: 60 fps in, 120 out  .  31 ms behind  .  14% of the GPU",
        "MACROSILICON WARRKY USB 3.0", "1360x768  .  60 fps  (smoothest)", "on (48 kHz, 2 channels)", "smooth", "On"},
       {"window-settings-searching", false, true, false, "No capture card found", "Plug it into the Frame's USB-C port.",
-       "Or press Picture from, below, for the test picture.", "Looking for a capture card", "Best for the card",
+       "The picture comes up by itself once it's plugged in.", "Looking for a capture card", "Best for the card",
        "On (the card's sound plays when there is one)", ""},
   };
   for (auto& k : cases) {
@@ -141,7 +141,7 @@ int main(int argc, char** argv) {
   } cards[] = {
       {"card-searching", "Plug in your capture card",
        {"Use the Frame's USB-C port. A USB-C hub with power going in keeps the battery charged.",
-        "No card? Press the gear (top right) and pick the test picture."}},
+        "The picture comes up by itself a moment after the card is plugged in."}},
       {"card-no-signal", "No picture from MACROSILICON WARRKY USB 3.0",
        {"Is the console on, with its HDMI cable in the card's HDMI IN port?",
         "A Switch 2 only sends a picture when it's in its dock."}},

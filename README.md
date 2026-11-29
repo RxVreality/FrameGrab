@@ -20,8 +20,8 @@ the Frame puts it on its own virtual screen, like any game, so the Frame's own c
 moving it, distance and curvature.
 
 - **Settings:** point a controller at the window and a gear appears top right. It opens a panel over the right half of
-  the picture, so the game stays in view: Picture (smoothest / sharpest / sharpest at 30 fps), Picture from (your card
-  or a test picture), Sharpen (off, light, medium, strong), Sound, Smooth motion (see below), Quit. Press beside
+  the picture, so the game stays in view: Picture (smoothest / sharpest / sharpest at 30 fps), Picture from (which card,
+  if you have more than one), Sharpen (off, light, medium, strong), Sound, Smooth motion (see below), Quit. Press beside
   the panel to close it.
 - **Smooth 60 fps:** the installer asks SteamVR to run FrameGrab at 120 Hz with motion smoothing off, so a 60 fps
   console shows every frame exactly twice.

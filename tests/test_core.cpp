@@ -415,28 +415,28 @@ void testSettings() {
   screen::Settings a;
   a.device = "MACROSILICON WARRKY USB 3.0";
   a.mode = "1920x1080 50 MJPEG";
-  a.testPicture = true;
   a.sound = false;
   a.sharpen = 3;
   check(a.save(path), "settings save");
   screen::Settings b;
-  check(b.load(path) && b.device == a.device && b.mode == a.mode && b.testPicture && !b.sound && b.sharpen == 3,
+  check(b.load(path) && b.device == a.device && b.mode == a.mode && !b.sound && b.sharpen == 3,
         "and load back the same");
   // A settings file from the overlay version: its screen keys are ignored, the rest is kept.
   FILE* f = fopen(path.c_str(), "w");
   fputs("distance = 2.45\nwidth = 3.32\ncurved = yes\nlights = 2\ndevice = ShadowCast 3\nnonsense\n", f);
   fclose(f);
   screen::Settings z;
-  check(z.load(path) && z.device == "ShadowCast 3" && z.sound && !z.testPicture,
+  check(z.load(path) && z.device == "ShadowCast 3" && z.sound,
         "an old settings file still loads, and sound defaults to on");
   f = fopen(path.c_str(), "w");
   fputs("sharpen = banana\n", f);
   fclose(f);
   screen::Settings y;
   check(y.load(path) && y.sharpen == fx::kSharpenDefault, "a sharpen level it doesn't know is Medium");
-  // Keys from another build or a newer version are written back as they were; the overlay version's screen keys go.
+  // Keys from another build or a newer version are written back as they were; the overlay version's screen keys go,
+  // and so does test_picture (it once kept FrameGrab on the test picture with a card plugged in).
   f = fopen(path.c_str(), "w");
-  fputs("stereo = side by side\nlights = 2\nsharpen = strong\n", f);
+  fputs("stereo = side by side\nlights = 2\ntest_picture = yes\nsharpen = strong\n", f);
   fclose(f);
   screen::Settings x;
   x.load(path);
@@ -451,8 +451,9 @@ void testSettings() {
     fclose(r);
   }
   check(kept.find("stereo = side by side") != std::string::npos && kept.find("lights") == std::string::npos &&
-            kept.find("sharpen = strong") != std::string::npos && kept.find("sound = off") != std::string::npos,
-        "and keep it, drop the old screen keys, and still save their own");
+            kept.find("test_picture") == std::string::npos && kept.find("sharpen = strong") != std::string::npos &&
+            kept.find("sound = off") != std::string::npos,
+        "and keep it, drop the old screen keys and test_picture, and still save their own");
   unlink(path.c_str());
 }
 

@@ -73,25 +73,34 @@ class Capture {
 
   void gotFrame() { lastFrame_ = Clock::now(); }
 
-  // The source button: the next card in the list, then the test picture, then round again.
+  // The build machine's window test has no card, so it starts FrameGrab with --test-picture to get a picture to press
+  // buttons over. Nobody else sees the test picture: it's never offered, never opened by itself, never saved.
+  void allowTestPicture() { allowTest_ = true; }
+
+  // The source button: the next capture card in the list, then round again. With only the one card already showing,
+  // it does nothing rather than restart it.
   void next() {
     std::string was = current() ? current()->id : "";  // before the list is read again
     std::vector<std::string> problems;
-    devices_ = cap::listDevices(true, &problems);
+    devices_ = cap::listDevices(allowTest_, &problems);
+    if (devices_.empty()) {
+      nextScan_ = {};  // look again at once
+      return;
+    }
     int idx = 0;
     for (int i = 0; i < int(devices_.size()); ++i)
       if (devices_[i].id == was) idx = i + 1;
     idx %= int(devices_.size());
     const cap::DeviceInfo& d = devices_[idx];
-    settings_.testPicture = d.backend == cap::Backend::Test;
-    if (!settings_.testPicture) settings_.device = d.name;
+    if (d.id == was && src_) return;
+    if (d.backend != cap::Backend::Test) settings_.device = d.name;
     close();
     openIndex(idx);
   }
 
   std::string sourceLabel() const {
     if (const cap::DeviceInfo* d = current()) return d->name;
-    return settings_.testPicture ? "Test picture" : "Looking for a capture card";
+    return "Looking for a capture card";
   }
 
   // The Picture button: the next of the card's good modes (smooth, sharp, sharp at 30), remembered for the card.
@@ -125,12 +134,11 @@ class Capture {
  private:
   void scanAndOpen() {
     std::vector<std::string> problems;
-    devices_ = cap::listDevices(true, &problems);
+    devices_ = cap::listDevices(false, &problems);
     int pick = -1;
     for (int i = 0; i < int(devices_.size()); ++i) {
       const cap::DeviceInfo& d = devices_[i];
-      bool test = d.backend == cap::Backend::Test;
-      if (settings_.testPicture != test || !d.problem.empty()) continue;
+      if (!d.problem.empty()) continue;
       if (pick < 0 || (!settings_.device.empty() && d.name == settings_.device)) pick = i;
     }
     if (pick >= 0) {
@@ -182,7 +190,8 @@ class Capture {
   cap::Mailbox box_;
   cap::Mode mode_;
   std::vector<cap::Mode> choices_;
-  std::string testMode_;  // the test picture's Picture choice, not saved: it's only for trying things
+  std::string testMode_;  // the test picture's Picture choice, not saved: it's only for the window test
+  bool allowTest_ = false;
   State state_ = State::Searching;
   std::string problem_, blockedName_;
   Clock::time_point nextScan_{}, started_{}, lastFrame_{};
@@ -347,7 +356,8 @@ void setWindowIcon(SDL_Window* win) {
 
 class WindowApp {
  public:
-  int run(bool windowed) {
+  int run(bool windowed, bool testPicture) {
+    if (testPicture) capture_.allowTestPicture();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
       app::logf("SDL: %s", SDL_GetError());
       return 1;
@@ -653,7 +663,7 @@ class WindowApp {
     return "On, low delay";
   }
 
-  // The card's sound follows the card: on for a real one (unless turned off), off for the test picture or none.
+  // The card's sound follows the card: on for a real card (unless turned off), off otherwise.
   void syncAudio() {
     const cap::DeviceInfo* d = capture_.current();
     std::string want = d && d->backend != cap::Backend::Test && settings_.sound ? d->id : "";
@@ -714,7 +724,7 @@ class WindowApp {
       case State::Searching:
         head = capture_.problem().empty() ? "Plug in your capture card" : capture_.problem();
         lines = {"Use the Frame's USB-C port. A USB-C hub with power going in keeps the battery charged.",
-                 "No card? Press the gear (top right) and pick the test picture."};
+                 "The picture comes up by itself a moment after the card is plugged in."};
         break;
     }
     std::string key = head;
@@ -790,7 +800,7 @@ class WindowApp {
       case State::Searching:
         st.headline = capture_.problem().empty() ? "No capture card found" : capture_.problem();
         st.detail = "Plug it into the Frame's USB-C port.";
-        st.hint = "Or press Picture from, below, for the test picture.";
+        st.hint = "The picture comes up by itself once it's plugged in.";
         break;
     }
     return st;
@@ -863,8 +873,11 @@ int main(int argc, char** argv) {
   }
   app::setLogFile(app::dataDir() + "/framegrab.log");
   app::logf("FrameGrab %s %s", app::kVersion, mode.c_str());
-  bool windowed = false;
-  for (int i = 1; i < argc; ++i) windowed |= std::string(argv[i]) == "--windowed";
+  bool windowed = false, testPicture = false;
+  for (int i = 1; i < argc; ++i) {
+    windowed |= std::string(argv[i]) == "--windowed";
+    testPicture |= std::string(argv[i]) == "--test-picture";  // only for tests/test_frame_run.sh
+  }
   WindowApp a;
-  return a.run(windowed);
+  return a.run(windowed, testPicture);
 }

@@ -11,9 +11,10 @@ namespace screen {
 
 namespace {
 bool yes(const std::string& v) { return v == "1" || v == "yes" || v == "true" || v == "on"; }
-// The overlay version's screen keys: the Frame places the window now, so these are dropped rather than kept.
+// Dropped rather than kept: the overlay version's screen keys (the Frame places the window now), and test_picture,
+// which once kept FrameGrab on its test picture with a card plugged in (the test picture isn't offered any more).
 bool retired(const std::string& k) {
-  return k == "distance" || k == "width" || k == "height" || k == "curved" || k == "lights";
+  return k == "distance" || k == "width" || k == "height" || k == "curved" || k == "lights" || k == "test_picture";
 }
 }  // namespace
 
@@ -31,7 +32,6 @@ bool Settings::load(const std::string& path) {
     std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
     if (k == "device") device = v;
     else if (k == "mode") mode = v;
-    else if (k == "test_picture") testPicture = yes(v);
     else if (k == "sound") sound = yes(v);
     else if (k == "sharpen") sharpen = fx::sharpenFromKey(v.c_str());
     else if (k == "smooth") smooth = v == "on" ? 1 : (v == "low delay" ? 2 : 0);
@@ -54,7 +54,6 @@ bool Settings::save(const std::string& path) const {
     f << "# FrameGrab settings.\n";
     f << "device = " << device << "\n";
     f << "mode = " << mode << "\n";
-    f << "test_picture = " << (testPicture ? "yes" : "no") << "\n";
     f << "sound = " << (sound ? "on" : "off") << "\n";
     f << "sharpen = " << fx::sharpenKey(sharpen) << "\n";
     f << "smooth = " << (smooth == 1 ? "on" : (smooth == 2 ? "low delay" : "off")) << "\n";
