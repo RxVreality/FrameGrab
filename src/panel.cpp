@@ -6,7 +6,6 @@
 
 #include "app.h"
 #include "font.h"
-#include "sharpen.h"
 
 namespace ui {
 
@@ -76,6 +75,21 @@ const double kDim[3] = {0.66, 0.68, 0.72};
 
 void rgb(cairo_t* c, const double* v, double a = 1) { cairo_set_source_rgba(c, v[0], v[1], v[2], a); }
 
+// A gear: a ring of teeth around a hole.
+void gear(cairo_t* c, double cx, double cy, double r) {
+  const int teeth = 8;
+  cairo_new_path(c);
+  for (int i = 0; i < teeth * 2; ++i) {
+    double a0 = (i - 0.5) * M_PI / teeth, a1 = (i + 0.5) * M_PI / teeth;
+    double rr = (i % 2 == 0) ? r : r * 0.78;
+    cairo_arc(c, cx, cy, rr, a0, a1);
+  }
+  cairo_close_path(c);
+  cairo_new_sub_path(c);
+  cairo_arc_negative(c, cx, cy, r * 0.36, 2 * M_PI, 0);
+  cairo_fill(c);
+}
+
 }  // namespace
 
 Canvas::Canvas(int w, int h) : w_(w), h_(h) {
@@ -113,86 +127,132 @@ bool Canvas::savePng(const std::string& path) {
   return cairo_surface_write_to_png(s_, path.c_str()) == CAIRO_STATUS_SUCCESS;
 }
 
-void Panel::draw(Canvas& cv, const PanelState& st) {
+void Layer::draw(Canvas& cv, const LayerState& st) {
   cairo_t* c = cv.cr();
-  const screen::Settings& s = *st.settings;
-  rgb(c, kBg);
+  double W = cv.w(), H = cv.h(), s = H / 1080.0;  // laid out for 1080 lines, scaled to the window
+  cairo_save(c);
+  cairo_set_operator(c, CAIRO_OPERATOR_CLEAR);
   cairo_paint(c);
-
-  // Header: name, and the status in big letters.
-  rgb(c, kAccent);
-  text(c, "FrameGrab", 48, 78, 46, true);
-  rgb(c, kDim);
-  text(c, std::string("HDMI on your Frame  \u00b7  v") + app::kVersion, kW - 48.0, 78, 24, false, 1);
-
-  rounded(c, 40, 104, kW - 80.0, 176, 22);
-  rgb(c, kCard);
-  cairo_fill(c);
-  // A lamp: amber when live, grey when not.
-  cairo_arc(c, 84, 160, 14, 0, 2 * M_PI);
-  if (st.live) rgb(c, kAccent);
-  else rgb(c, kDim, 0.5);
-  cairo_fill(c);
-  rgb(c, kText);
-  text(c, st.headline, 114, 172, 40, true, -1, kW - 200.0);
-  rgb(c, kDim);
-  text(c, st.detail, 114, 220, 27, false, -1, kW - 200.0);
-  text(c, st.hint, 114, 256, 27, false, -1, kW - 200.0);
-
-  // Buttons, laid out fresh every time so the labels say what each does right now. Moving and sizing the screen is
-  // done on the screen itself (its grab bar), so only what can't be done there is here.
+  cairo_restore(c);
   buttons_.clear();
-  const char* lights[] = {"Room view", "Lights dim", "Lights off"};
-  double y1 = 316, y2 = 446, y3 = 576, bh = 110, gap = 20, x0 = 40, full = kW - 80.0;
-  double w4 = (full - 3 * gap) / 4, w2 = (full - gap) / 2;
-  buttons_.push_back({"recenter", "Recenter", x0, y1, w4, bh});
-  buttons_.push_back({"curve", s.curved ? "Curved" : "Flat", x0 + (w4 + gap), y1, w4, bh, s.curved});
-  buttons_.push_back({"lights", lights[s.lights], x0 + 2 * (w4 + gap), y1, w4, bh, s.lights > 0});
-  buttons_.push_back({"sharpen", st.canSharpen ? fx::sharpenName(s.sharpen) : "Unavailable", x0 + 3 * (w4 + gap), y1,
-                      w4, bh, st.canSharpen && s.sharpen > 0});
-  buttons_.push_back({"picture", st.pictureLabel, x0, y2, w2, bh});
-  buttons_.push_back({"source", st.sourceLabel, x0 + w2 + gap, y2, w2, bh});
-  buttons_.push_back({"screen", st.screenShown ? "Hide screen" : "Show screen", x0, y3, w2, bh, !st.screenShown});
-  buttons_.push_back({"quit", "Quit", x0 + w2 + gap, y3, w2, bh});
+  open_ = st.open;
+  panelX_ = W / 2;
 
-  for (const Button& b : buttons_) {
-    bool hot = b.id == hover_, down = b.id == pressed_;
-    rounded(c, b.x, b.y, b.w, b.h, 18);
-    if (down) rgb(c, kAccent, 0.85);
-    else if (b.lit) rgb(c, kAccent, 0.28);
-    else rgb(c, kCard);
-    cairo_fill_preserve(c);
-    cairo_set_line_width(c, hot ? 4 : 2);
-    if (hot) rgb(c, kAccent);
-    else rgb(c, kText, 0.12);
-    cairo_stroke(c);
-    rgb(c, down ? kBg : kText);
-    double ty = b.y + b.h / 2 + 12;
-    if (b.id == "source" || b.id == "picture") {
-      rgb(c, down ? kBg : kDim);
-      text(c, b.id == "source" ? "Picture from (press for next)" : "Picture (press for sharper or smoother)", b.x + 28,
-           b.y + 40, 22, false, -1, b.w - 56);
-      rgb(c, down ? kBg : kText);
-      text(c, b.label, b.x + 28, b.y + 82, 32, true, -1, b.w - 56);
-    } else if (b.id == "sharpen") {
-      // Two lines, like the source button: what it is, then how much.
-      rgb(c, down ? kBg : kDim);
-      text(c, "Sharpen", b.x + b.w / 2, b.y + 40, 22, false, 0);
-      rgb(c, down ? kBg : kText);
-      text(c, b.label, b.x + b.w / 2, b.y + 82, 32, true, 0, b.w - 24);
-    } else {
-      text(c, b.label, b.x + b.w / 2, ty, 32, true, 0, b.w - 24);
+  if (st.open) {
+    // The panel: the right half, nearly opaque, so the game stays in view on the left.
+    double x0 = W / 2, pw = W / 2, m = 48 * s, bw = pw - 2 * m;
+    rgb(c, kBg, 0.96);
+    cairo_rectangle(c, x0, 0, pw, H);
+    cairo_fill(c);
+    rgb(c, kText, 0.08);
+    cairo_rectangle(c, x0, 0, 2 * s, H);
+    cairo_fill(c);
+
+    // Rows under a fixed header, scrolled when they don't all fit.
+    double rowH = 118 * s, gap = 18 * s, top = 336 * s;
+    struct Row {
+      const char *id, *caption;
+      std::string label;
+      bool lit;
+    } rows[] = {
+        {"picture", "Picture (press for sharper or smoother)", st.pictureLabel, false},
+        {"sharpen", "Sharpen (press for the next level)", st.sharpenLabel, st.sharpenOn},
+        {"source", "Picture from (press for next)", st.sourceLabel, false},
+        {"sound", "Sound (press to turn on or off)", st.soundLabel, st.soundOn},
+        {"quit", "", "Quit FrameGrab", false},
+    };
+    int n = int(sizeof rows / sizeof rows[0]);
+    double contentBottom = top + n * (rowH + gap), viewBottom = H - 70 * s;
+    maxScroll_ = std::max(0.0, contentBottom - viewBottom);
+    scroll_ = std::clamp(scroll_, 0.0, maxScroll_);
+    cairo_save(c);
+    cairo_rectangle(c, x0, top - gap, pw, viewBottom - top + gap);
+    cairo_clip(c);
+    for (int i = 0; i < n; ++i) {
+      double y = top + i * (rowH + gap) - scroll_;
+      buttons_.push_back({rows[i].id, rows[i].label, rows[i].caption, x0 + m, y, bw, rowH, rows[i].lit});
     }
+    for (const Button& b : buttons_) {
+      bool hot = b.id == hover_, down = b.id == pressed_;
+      rounded(c, b.x, b.y, b.w, b.h, 18 * s);
+      if (down) rgb(c, kAccent, 0.85);
+      else if (b.lit) rgb(c, kAccent, 0.28);
+      else rgb(c, kCard);
+      cairo_fill_preserve(c);
+      cairo_set_line_width(c, (hot ? 4 : 2) * s);
+      if (hot) rgb(c, kAccent);
+      else rgb(c, kText, 0.12);
+      cairo_stroke(c);
+      if (!b.caption.empty()) {
+        rgb(c, down ? kBg : kDim);
+        text(c, b.caption, b.x + 28 * s, b.y + 42 * s, 23 * s, false, -1, b.w - 56 * s);
+        rgb(c, down ? kBg : kText);
+        text(c, b.label, b.x + 28 * s, b.y + 88 * s, 34 * s, true, -1, b.w - 56 * s);
+      } else {
+        rgb(c, down ? kBg : kText);
+        text(c, b.label, b.x + b.w / 2, b.y + b.h / 2 + 12 * s, 34 * s, true, 0, b.w - 24 * s);
+      }
+    }
+    cairo_restore(c);
+
+    // Header: the name, and the status card, as on the old dashboard panel.
+    rgb(c, kAccent);
+    text(c, "FrameGrab", x0 + m, 82 * s, 46 * s, true);
+    rgb(c, kDim);
+    text(c, std::string("HDMI on your Frame") + app::kDot + "v" + app::kVersion, x0 + m, 118 * s, 23 * s, false);
+    double cy = 140 * s;
+    rounded(c, x0 + m, cy, bw, 170 * s, 22 * s);
+    rgb(c, kCard);
+    cairo_fill(c);
+    cairo_arc(c, x0 + m + 40 * s, cy + 52 * s, 13 * s, 0, 2 * M_PI);
+    if (st.live) rgb(c, kAccent);
+    else rgb(c, kDim, 0.5);
+    cairo_fill(c);
+    rgb(c, kText);
+    text(c, st.headline, x0 + m + 70 * s, cy + 64 * s, 36 * s, true, -1, bw - 100 * s);
+    rgb(c, kDim);
+    text(c, st.detail, x0 + m + 70 * s, cy + 108 * s, 24 * s, false, -1, bw - 100 * s);
+    text(c, st.hint, x0 + m + 70 * s, cy + 144 * s, 24 * s, false, -1, bw - 100 * s);
+
+    rgb(c, kDim);
+    text(c, "Move it, size it, curve it, theater mode: the Frame's own window controls do that.", x0 + pw / 2,
+         H - 30 * s, 22 * s, false, 0, bw);
   }
-  // How to move it, since that isn't a button.
-  rgb(c, kDim);
-  text(c, "Move the screen: point at the bar under it and hold the trigger.", kW / 2.0, kH - 46.0, 24, false, 0);
-  text(c, "While holding, the stick: up farther, down closer, right bigger, left smaller.", kW / 2.0, kH - 16.0, 24,
-       false, 0);
+
+  // The gear, top right, or the close mark when the panel is open.
+  if (st.gear || st.open) {
+    double r = 46 * s, cx = W - 84 * s, cy = 84 * s;
+    bool hot = hover_ == "gear";
+    cairo_arc(c, cx, cy, r, 0, 2 * M_PI);
+    rgb(c, kBg, st.open ? 0.0 : 0.72);
+    cairo_fill_preserve(c);
+    cairo_set_line_width(c, 3 * s);
+    if (hot) rgb(c, kAccent);
+    else rgb(c, kText, st.open ? 0.0 : 0.25);
+    cairo_stroke(c);
+    if (hot) rgb(c, kAccent);
+    else rgb(c, kText, 0.95);
+    if (st.open) {
+      cairo_set_line_width(c, 6 * s);
+      cairo_set_line_cap(c, CAIRO_LINE_CAP_ROUND);
+      double k = r * 0.42;
+      cairo_move_to(c, cx - k, cy - k);
+      cairo_line_to(c, cx + k, cy + k);
+      cairo_move_to(c, cx + k, cy - k);
+      cairo_line_to(c, cx - k, cy + k);
+      cairo_stroke(c);
+    } else {
+      gear(c, cx, cy, r * 0.62);
+    }
+    buttons_.push_back({"gear", "", "", cx - r, cy - r, 2 * r, 2 * r});
+  }
 }
-std::string Panel::hit(double x, double y) const {
-  for (const Button& b : buttons_)
-    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b.id;
+
+std::string Layer::hit(double x, double y) const {
+  // The gear is drawn last and sits over the panel, so it's checked first.
+  for (auto it = buttons_.rbegin(); it != buttons_.rend(); ++it)
+    if (x >= it->x && x <= it->x + it->w && y >= it->y && y <= it->y + it->h) return it->id;
+  if (open_) return x >= panelX_ ? "panel" : "outside";
   return "";
 }
 
@@ -216,37 +276,6 @@ void drawCard(Canvas& cv, const std::string& headline, const std::vector<std::st
       text(c, w, W / 2, y, size, false, 0);
       y += size * 1.45;
     }
-}
-
-void drawGrabBar(Canvas& cv) {
-  cairo_t* c = cv.cr();
-  double W = cv.w(), H = cv.h();
-  cairo_set_operator(c, CAIRO_OPERATOR_CLEAR);
-  cairo_paint(c);
-  cairo_set_operator(c, CAIRO_OPERATOR_OVER);
-  // A pill in the middle third: the whole overlay can be pointed at, only this shows. White, so SetOverlayColor
-  // can make it grey or amber without a second texture.
-  double ph = H * 0.34, pw = W * 0.92;
-  rounded(c, (W - pw) / 2, (H - ph) / 2, pw, ph, ph / 2);
-  cairo_set_source_rgba(c, 1, 1, 1, 1);
-  cairo_fill(c);
-}
-
-void drawLaser(Canvas& cv) {
-  cairo_t* c = cv.cr();
-  double W = cv.w(), H = cv.h();
-  cairo_set_operator(c, CAIRO_OPERATOR_CLEAR);
-  cairo_paint(c);
-  cairo_set_operator(c, CAIRO_OPERATOR_OVER);
-  // Solid along its length, soft at the sides; the overlay's colour makes it amber.
-  cairo_pattern_t* g = cairo_pattern_create_linear(0, 0, W, 0);
-  cairo_pattern_add_color_stop_rgba(g, 0, 1, 1, 1, 0);
-  cairo_pattern_add_color_stop_rgba(g, 0.5, 1, 1, 1, 0.9);
-  cairo_pattern_add_color_stop_rgba(g, 1, 1, 1, 1, 0);
-  cairo_set_source(c, g);
-  cairo_rectangle(c, 0, 0, W, H);
-  cairo_fill(c);
-  cairo_pattern_destroy(g);
 }
 
 void drawIcon(Canvas& cv) {

@@ -44,10 +44,14 @@ class SharpenPass {
   // overwritten) to dstTo, ready for anything after it to read. TRANSFER_SRC_OPTIMAL is what SteamVR wants.
   // For an image source, src must be in VK_IMAGE_LAYOUT_GENERAL; this waits for earlier transfer and compute writes
   // to it. A buffer source written by the CPU before the submit needs nothing.
+  // slot picks one of kTimers stopwatches, so work in flight in several frames can each be timed (use the frame's
+  // index).
+  static constexpr uint32_t kTimers = 4;
   void record(VkCommandBuffer cmd, const Binding& b, VkImage src, VkImage dst, VkImageLayout dstFrom,
-              VkImageLayout dstTo, uint32_t w, uint32_t h, fx::Sharpen s);
-  // The GPU time of the last record(), in milliseconds, once that work has finished. -1 if the GPU can't time it.
-  double lastMs();
+              VkImageLayout dstTo, uint32_t w, uint32_t h, fx::Sharpen s, uint32_t slot = 0);
+  // The GPU time of the last record() into that slot, in milliseconds, once its work has finished (after its fence).
+  // -1 if the GPU can't time it.
+  double lastMs(uint32_t slot = 0);
 
  private:
   VkDevice dev_ = VK_NULL_HANDLE;
@@ -58,7 +62,7 @@ class SharpenPass {
   VkQueryPool timer_ = VK_NULL_HANDLE;
   double tickNs_ = 0;
   uint64_t tickMask_ = ~0ull;
-  bool timed_ = false;  // the last record() wrote timestamps
+  bool timed_[kTimers] = {};  // the last record() into each slot wrote timestamps
 
   VkImageView view(VkImage img);
 };

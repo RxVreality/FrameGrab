@@ -1,12 +1,15 @@
 // FrameGrab: a capture card's picture on a big screen in the Steam Frame, like Meta's HDMI Link on a Quest.
 //
-//   framegrab              the screen, as a SteamVR overlay, with its controls in the SteamVR dashboard
-//   framegrab --open       the same, and open the controls (what the + menu runs)
-//   framegrab --probe      no SteamVR: find the card, stream a few seconds, report the numbers, save a picture
-//   framegrab --install / --uninstall   tell SteamVR about the program (install.sh runs these)
-#include <openvr.h>
-
+//   framegrab              one window showing the card. Started from the Steam library, the Frame puts it on its own
+//                          virtual screen, with theater mode, distance and curvature. Settings: point a Frame
+//                          controller at the window and press the gear, top right.
+//   framegrab --windowed   the same in a 1280x720 window instead of full screen (for a desktop)
+//   framegrab --probe      no window: find the card, stream a few seconds, report the numbers, save a picture
+#include <SDL.h>
+#include <SDL_vulkan.h>
 #include <cairo.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -22,11 +25,10 @@
 #include "app.h"
 #include "audio.h"
 #include "capture.h"
-#include "input.h"
 #include "panel.h"
+#include "render.h"
 #include "screen.h"
 #include "sharpen.h"
-#include "vkupload.h"
 
 using cap::Clock;
 using namespace std::chrono_literals;
@@ -188,19 +190,14 @@ class Capture {
 // ---------------------------------------------------------------- numbers for the panel
 
 struct Rolling {
-  int frames = 0, sharpened = 0;
-  double delaySum = 0, convertSum = 0, bytesSum = 0, sharpenSum = 0, fps = 0, delay = 0, convert = 0, kb = 0;
-  double sharpen = -1;  // ms on the GPU; -1: off, or the GPU can't time it
+  int frames = 0;
+  double delaySum = 0, convertSum = 0, bytesSum = 0, fps = 0, delay = 0, convert = 0, kb = 0;
   Clock::time_point since = Clock::now();
-  void add(double delayMs, double convertMs, size_t bytes, double sharpenMs) {
+  void add(double delayMs, double convertMs, size_t bytes) {
     ++frames;
     delaySum += delayMs;
     convertSum += convertMs;
     bytesSum += double(bytes);
-    if (sharpenMs >= 0) {
-      ++sharpened;
-      sharpenSum += sharpenMs;
-    }
   }
   // Once a second: true when the numbers changed.
   bool roll() {
@@ -210,9 +207,8 @@ struct Rolling {
     delay = frames ? delaySum / frames : 0;
     convert = frames ? convertSum / frames : 0;
     kb = frames ? bytesSum / frames / 1024 : 0;
-    sharpen = sharpened ? sharpenSum / sharpened : -1;
-    frames = sharpened = 0;
-    delaySum = convertSum = bytesSum = sharpenSum = 0;
+    frames = 0;
+    delaySum = convertSum = bytesSum = 0;
     since = Clock::now();
     return true;
   }
@@ -310,382 +306,196 @@ int probe(int argc, char** argv) {
   return frames ? 0 : 6;
 }
 
-// ---------------------------------------------------------------- --install / --uninstall
 
-int installManifest(bool add) {
-  vr::EVRInitError e = vr::VRInitError_None;
-  vr::VR_Init(&e, vr::VRApplication_Utility);
-  if (e != vr::VRInitError_None) {
-    app::logf("install: SteamVR not reachable: %s", vr::VR_GetVRInitErrorAsEnglishDescription(e));
-    return 2;
-  }
-  std::string manifest = app::exeDir() + "/framegrab.vrmanifest";
-  vr::EVRApplicationError r = add ? vr::VRApplications()->AddApplicationManifest(manifest.c_str(), false)
-                                  : vr::VRApplications()->RemoveApplicationManifest(manifest.c_str());
-  app::logf("install: %s %s: %s", add ? "add" : "remove", manifest.c_str(),
-            vr::VRApplications()->GetApplicationsErrorNameFromEnum(r));
-  vr::VR_Shutdown();
-  return r == vr::VRApplicationError_None ? 0 : 3;
-}
+// ---------------------------------------------------------------- the window
 
-// ---------------------------------------------------------------- the screen
-
-class App {
+class WindowApp {
  public:
-  int run(bool openPanel) {
-    vr::EVRInitError e = vr::VRInitError_None;
-    vr::VR_Init(&e, vr::VRApplication_Overlay);
-    if (e != vr::VRInitError_None) {
-      app::logf("VR_Init: %s", vr::VR_GetVRInitErrorAsEnglishDescription(e));
+  int run(bool windowed) {
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
+      app::logf("SDL: %s", SDL_GetError());
       return 1;
     }
-    auto O = vr::VROverlay();
-    vr::VROverlayHandle_t other = vr::k_ulOverlayHandleInvalid;
-    if (O->FindOverlay("framegrab.screen", &other) == vr::VROverlayError_None) {
-      app::logf("already running: opening its panel");
-      O->ShowDashboard("framegrab.dashboard");
-      vr::VR_Shutdown();
-      return 0;
+    Uint32 flags = SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | (windowed ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    win_ = SDL_CreateWindow("FrameGrab", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, windowed ? 1280 : 1920,
+                            windowed ? 720 : 1080, flags);
+    if (!win_) {
+      app::logf("SDL window: %s", SDL_GetError());
+      SDL_Quit();
+      return 1;
     }
     std::string info;
-    if (!gpu_.init(&info)) {
+    if (!gpu_.init(win_, &info)) {
       app::logf("GPU: %s", info.c_str());
-      vr::VR_Shutdown();
+      SDL_DestroyWindow(win_);
+      SDL_Quit();
       return 1;
     }
-    app::logf("GPU: %s", info.c_str());
+    app::logf("GPU: %s, window %ux%u, %s, SDL video driver %s", info.c_str(), gpu_.width(), gpu_.height(),
+              gpu_.presentModeName(), SDL_GetCurrentVideoDriver());
 
     settingsPath_ = app::dataDir() + "/settings.txt";
     settings_.load(settingsPath_);
-
-    O->CreateOverlay("framegrab.screen", "FrameGrab screen", &screen_);
-    O->CreateOverlay("framegrab.room", "FrameGrab lights", &room_);
-    O->CreateOverlay("framegrab.bar", "FrameGrab grab bar", &bar_);
-    O->CreateOverlay("framegrab.laser", "FrameGrab pointer", &laser_);
-    O->CreateDashboardOverlay("framegrab.dashboard", "FrameGrab", &dash_, &thumb_);
-    O->SetOverlayWidthInMeters(dash_, 2.5f);
-    O->SetOverlayInputMethod(dash_, vr::VROverlayInputMethod_Mouse);
-    vr::HmdVector2_t sc{float(ui::Panel::kW), float(ui::Panel::kH)};
-    O->SetOverlayMouseScale(dash_, &sc);
-    O->SetOverlaySortOrder(room_, 0);
-    O->SetOverlaySortOrder(screen_, 1);
-    O->SetOverlaySortOrder(bar_, 2);
-    O->SetOverlaySortOrder(laser_, 3);
-    {
-      ui::Canvas icon(128, 128);
-      ui::drawIcon(icon);
-      gpu_.upload(thumb_, icon.rgba().data(), 128, 128);
-      std::vector<uint8_t> black(8 * 8 * 4, 0);
-      for (size_t i = 3; i < black.size(); i += 4) black[i] = 255;
-      gpu_.upload(room_, black.data(), 8, 8);
-      ui::Canvas bar(512, 128);
-      ui::drawGrabBar(bar);
-      gpu_.upload(bar_, bar.rgba().data(), 512, 128);
-      ui::Canvas laser(8, 128);
-      ui::drawLaser(laser);
-      gpu_.upload(laser_, laser.rgba().data(), 8, 128);
-    }
-    O->SetOverlayWidthInMeters(laser_, kLaserWidth);
-    O->SetOverlayColor(laser_, 0.98f, 0.72f, 0.20f);
-    applyShape();
-    O->ShowOverlay(screen_);
-    showCard();
-    drawPanel();
-    if (openPanel) O->ShowDashboard("framegrab.dashboard");
+    gpu_.setSharpen(fx::sharpenFor(settings_.sharpen));
     conv_.setThreads(3);
-    std::string err;
-    if (hands_.init(app::exeDir() + "/input/actions.json", &err)) app::logf("controllers: ready");
-    else app::logf("controllers: %s (the screen can still be moved with Recenter)", err.c_str());
+    lastMouse_ = Clock::now();  // the gear shows for a few seconds at the start, so it can be found
+    showCard();
 
-    auto lastTick = Clock::now() - 1s, lastPanel = Clock::now(), lastLog = Clock::now();
+    auto lastTick = Clock::now() - 1s, lastLog = Clock::now();
     while (running_) {
-      // Sleep until a frame comes in, but never long: SteamVR's events, the controllers and the panel need answering
-      // too, and a screen being carried has to follow the hand smoothly.
-      capture_.box().waitFor(grab_ >= 0 ? 4ms : (capture_.state() == State::Live ? 8ms : 12ms));
-      if (!events()) break;
+      // Sleep until a frame comes in, but not long: the pointer and the window need answering too.
+      capture_.box().waitFor(dirty_ ? 0ms : 4ms);
+      events();
       showFrame();
-      interact();
       if (msSince(lastTick) > 250) {
         lastTick = Clock::now();
         capture_.tick();
         syncAudio();
-        placeIfNeeded();
         if (capture_.state() != State::Live) showCard();
       }
       bool numbers = stats_.roll();
-      if (panelShowing() && (panelDirty_ || (numbers && msSince(lastPanel) > 900))) {
-        drawPanel();
-        lastPanel = Clock::now();
+      bool gear = msSince(lastMouse_) < 3000;
+      if (gear != gearShown_) {
+        gearShown_ = gear;
+        layerDirty_ = true;
+      }
+      if (open_ && numbers) layerDirty_ = true;
+      if (layerDirty_) drawLayer();
+      if (dirty_) {
+        dirty_ = false;
+        ++presents_;
+        if (!gpu_.present() && ++badPresents_ % 60 == 1) app::logf("present failed");
       }
       if (numbers && capture_.state() == State::Live && msSince(lastLog) > 10000) {
         lastLog = Clock::now();
-        app::logf("live: %s, %.1f fps, %.0f ms inside FrameGrab, %.1f ms to unpack, %.0f KB a frame, %llu dropped; %s",
+        app::logf("live: %s, %.1f fps, %.0f ms inside FrameGrab, %.1f ms to unpack, %.0f KB a frame, %llu dropped; %s; "
+                  "sharpen %s (%.1f ms)",
                   capture_.mode().text().c_str(), stats_.fps, stats_.delay, stats_.convert, stats_.kb,
-                  (unsigned long long)capture_.box().dropped(), audio_.status().c_str());
+                  (unsigned long long)capture_.box().dropped(), audio_.status().c_str(),
+                  fx::sharpenName(settings_.sharpen), gpu_.lastSharpenMs());
       }
     }
+    app::logf("closing after %llu presents", (unsigned long long)presents_);
     capture_.close();
+    audio_.stop();
     settings_.save(settingsPath_);
-    vr::VR_Shutdown();  // before the textures go, as Valve asks
     gpu_.shutdown();
+    SDL_DestroyWindow(win_);
+    SDL_Quit();
     return 0;
   }
 
  private:
-  bool panelShowing() const { return vr::VROverlay()->IsDashboardVisible() || vr::VROverlay()->IsOverlayVisible(dash_); }
+  // Window coordinates to the pixels the layer is drawn in (they differ on high-DPI screens).
+  void toPixels(double& x, double& y) const {
+    int ww = 1, wh = 1, dw = 1, dh = 1;
+    SDL_GetWindowSize(win_, &ww, &wh);
+    SDL_Vulkan_GetDrawableSize(win_, &dw, &dh);
+    x *= double(dw) / std::max(ww, 1);
+    y *= double(dh) / std::max(wh, 1);
+  }
 
-  bool events() {
-    vr::VREvent_t ev;
-    while (vr::VRSystem()->PollNextEvent(&ev, sizeof ev)) {
-      switch (ev.eventType) {
-        case vr::VREvent_Quit:
-          vr::VRSystem()->AcknowledgeQuit_Exiting();
-          return false;
-        case vr::VREvent_SeatedZeroPoseReset:
-        case vr::VREvent_StandingZeroPoseReset:
-        case vr::VREvent_ChaperoneUniverseHasChanged:
-          placed_ = false;  // SteamVR moved the room: put the screen back in front
+  void events() {
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+      switch (e.type) {
+        case SDL_QUIT: running_ = false; break;
+        case SDL_WINDOWEVENT:
+          if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_EXPOSED ||
+              e.window.event == SDL_WINDOWEVENT_RESTORED)
+            dirty_ = layerDirty_ = true;
+          if (e.window.event == SDL_WINDOWEVENT_LEAVE) {
+            layer_.setHover("");
+            layerDirty_ = true;
+          }
           break;
-        case vr::VREvent_DashboardActivated: panelDirty_ = true; break;
-        default: break;
-      }
-    }
-    while (vr::VROverlay()->PollNextOverlayEvent(dash_, &ev, sizeof ev)) {
-      double x = ev.data.mouse.x, y = ui::Panel::kH - ev.data.mouse.y;
-      switch (ev.eventType) {
-        case vr::VREvent_MouseMove:
-          panel_.setHover(panel_.hit(x, y));
-          panelDirty_ = true;
-          break;
-        case vr::VREvent_MouseButtonDown:
-          pressed_ = panel_.hit(x, y);
-          panel_.setPressed(pressed_);
-          panelDirty_ = true;
-          break;
-        case vr::VREvent_MouseButtonUp: {
-          std::string id = panel_.hit(x, y);
-          panel_.setPressed("");
-          if (!id.empty() && id == pressed_) click(id);
-          pressed_.clear();
-          panelDirty_ = true;
+        case SDL_MOUSEMOTION: {
+          lastMouse_ = Clock::now();
+          double x = e.motion.x, y = e.motion.y;
+          toPixels(x, y);
+          std::string id = layer_.hit(x, y);
+          if (id != layer_.hover()) {
+            layer_.setHover(id);
+            layerDirty_ = true;
+          }
           break;
         }
-        case vr::VREvent_FocusLeave:
-          panel_.setHover("");
-          panel_.setPressed("");
-          panelDirty_ = true;
+        case SDL_MOUSEBUTTONDOWN:
+          if (e.button.button == SDL_BUTTON_LEFT) {
+            lastMouse_ = Clock::now();
+            double x = e.button.x, y = e.button.y;
+            toPixels(x, y);
+            pressed_ = layer_.hit(x, y);
+            layer_.setPressed(pressed_);
+            layerDirty_ = true;
+          }
           break;
-        case vr::VREvent_OverlayShown: panelDirty_ = true; break;
+        case SDL_MOUSEBUTTONUP:
+          if (e.button.button == SDL_BUTTON_LEFT) {
+            double x = e.button.x, y = e.button.y;
+            toPixels(x, y);
+            std::string id = layer_.hit(x, y);
+            layer_.setPressed("");
+            if (!id.empty() && id == pressed_) click(id);
+            pressed_.clear();
+            layerDirty_ = true;
+          }
+          break;
+        case SDL_MOUSEWHEEL:
+          lastMouse_ = Clock::now();
+          if (open_) {
+            int dh = 0;
+            SDL_Vulkan_GetDrawableSize(win_, nullptr, &dh);
+            layer_.scroll(-e.wheel.y * 60.0 * dh / 1080.0);
+            layerDirty_ = true;
+          }
+          break;
+        case SDL_KEYDOWN:
+          if (e.key.keysym.sym == SDLK_ESCAPE && open_) {
+            open_ = false;
+            layerDirty_ = true;
+          }
+          break;
         default: break;
       }
     }
-    return running_;
   }
 
   void click(const std::string& id) {
     app::logf("button: %s", id.c_str());
-    screen::Settings& s = settings_;
-    if (id == "recenter") placed_ = false;
-    else if (id == "curve") s.curved = !s.curved;
-    else if (id == "lights") s.lights = (s.lights + 1) % 3;
-    else if (id == "sharpen") {
-      s.sharpen = (s.sharpen + 1) % fx::kSharpenLevels;
-      app::logf("sharpen: %s", fx::sharpenName(s.sharpen));
-    }
+    if (id == "gear") open_ = !open_;
+    else if (id == "outside") open_ = false;  // a press on the picture beside the panel closes it
     else if (id == "picture") {
       capture_.nextPicture();
       shownCard_.clear();
     } else if (id == "source") {
       capture_.next();
       shownCard_.clear();
-    } else if (id == "screen") {
-      screenShown_ = !screenShown_;
+    } else if (id == "sharpen") {
+      settings_.sharpen = (settings_.sharpen + 1) % fx::kSharpenLevels;
+      app::logf("sharpen: %s", fx::sharpenName(settings_.sharpen));
+      gpu_.setSharpen(fx::sharpenFor(settings_.sharpen));
+      dirty_ = true;  // show the change even when no new picture is coming
+    } else if (id == "sound") {
+      settings_.sound = !settings_.sound;
+      audioFor_ = "?";  // makes syncAudio look again
+      syncAudio();
     } else if (id == "quit") {
       running_ = false;
     }
-    s.clamp();
     settings_.save(settingsPath_);
-    applyShape();
-    placeIfNeeded();
+    layerDirty_ = true;
   }
 
-  // Everything about the screen's shape and place, sent to SteamVR. Cheap enough to call every frame while carrying it.
-  void applyShape() {
-    auto O = vr::VROverlay();
-    O->SetOverlayWidthInMeters(screen_, settings_.width);
-    O->SetOverlayCurvature(screen_, screen::curvature(settings_));
-    O->SetOverlayTexelAspect(screen_, screen::texelAspect(texW_, texH_));
-    O->SetOverlayWidthInMeters(room_, screen::roomWidth());
-    O->SetOverlayCurvature(room_, 1.0f);
-    O->SetOverlayAlpha(room_, settings_.lights == 2 ? 1.0f : 0.65f);
-    O->SetOverlayWidthInMeters(bar_, screen::barWidth(settings_));
-    if (screenShown_) O->ShowOverlay(screen_);
-    else O->HideOverlay(screen_);
-    if (screenShown_ && placed_) O->ShowOverlay(bar_);
-    else O->HideOverlay(bar_);
-    if (settings_.lights > 0 && screenShown_) O->ShowOverlay(room_);
-    else O->HideOverlay(room_);
-    if (placed_) {
-      O->SetOverlayTransformAbsolute(screen_, vr::TrackingUniverseStanding, &screenXf_);
-      vr::HmdMatrix34_t b = screen::barPose(screenXf_, settings_);
-      O->SetOverlayTransformAbsolute(bar_, vr::TrackingUniverseStanding, &b);
-      vr::HmdMatrix34_t r = screen::roomPose(anchor_);
-      O->SetOverlayTransformAbsolute(room_, vr::TrackingUniverseStanding, &r);
-    }
-    showBar();
-  }
-
-  // The bar: faint while nothing points at it, amber when a controller does or is carrying the screen.
-  void showBar() {
-    bool lit = hover_ >= 0 || grab_ >= 0;
-    if (lit == barLit_ && barStyled_) return;
-    barLit_ = lit;
-    barStyled_ = true;
-    auto O = vr::VROverlay();
-    if (lit) O->SetOverlayColor(bar_, 0.98f, 0.72f, 0.20f);
-    else O->SetOverlayColor(bar_, 0.85f, 0.86f, 0.90f);
-    O->SetOverlayAlpha(bar_, lit ? 1.0f : 0.45f);
-  }
-
-  vr::TrackedDevicePose_t head() const {
-    vr::TrackedDevicePose_t pose{};
-    vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, &pose, 1);
-    return pose;
-  }
-
-  // Pointing at the bar and carrying the screen, like a SteamVR or Quest window. Trigger or grip on the bar picks it
-  // up; the screen then hangs above the end of the controller's ray, facing the eye. While held, the stick pushes it
-  // away or pulls it in (up/down) and makes it bigger or smaller (right/left).
-  void interact() {
-    auto O = vr::VROverlay();
-    double dt = std::min(0.05, std::chrono::duration<double>(Clock::now() - lastInteract_).count());
-    lastInteract_ = Clock::now();
-    // While the dashboard is open its own laser owns the controllers.
-    bool can = placed_ && screenShown_ && !O->IsDashboardVisible();
-    hands_.poll(can && (hover_ >= 0 || grab_ >= 0));
-    if (!can) {
-      if (grab_ >= 0) endGrab();
-      setHover(-1);
-      O->HideOverlay(laser_);
-      return;
-    }
-    vr::TrackedDevicePose_t hp = head();
-    screen::V3 eye = screen::position(hp.mDeviceToAbsoluteTracking);
-
-    if (grab_ >= 0) {
-      const input::Hand& h = hands_.hand[grab_];
-      if (!h.grab || !h.valid) {
-        endGrab();
-      } else {
-        screen::V3 o = screen::position(h.aim), d = screen::axis(h.aim, 2) * -1.0f;
-        auto dead = [](float v) { return std::fabs(v) < 0.25f ? 0.0f : (v - std::copysign(0.25f, v)) / 0.75f; };
-        grabDist_ = std::clamp(grabDist_ * float(std::exp(dead(h.stickY) * dt * 1.2)), 0.4f, 12.0f);
-        settings_.width = std::clamp(settings_.width * float(std::exp(dead(h.stickX) * dt * 0.9)), 0.4f, 12.0f);
-        screen::V3 tip = o + d * grabDist_;
-        vr::HmdMatrix34_t r = screen::facing(tip, eye);
-        screen::V3 barMid = tip + screen::axis(r, 0) * grabOffX_ + screen::axis(r, 1) * grabOffY_;
-        screenXf_ = screen::carriedPose(barMid, eye, settings_);
-        settings_.distance = std::clamp(screen::length(screen::position(screenXf_) - eye), 0.6f, 12.0f);
-        settings_.height = screen::position(screenXf_).y - eye.y;
-        applyShape();
-        showLaser(o, tip, eye);
-      }
-      return;
-    }
-
-    // Which hand points at the bar, if any. The one already pointing keeps it.
-    int pointing = -1;
-    float dist = 0;
-    screen::V3 at{};
-    for (int k = 0; k < 2; ++k) {
-      int i = hover_ >= 0 ? (k == 0 ? hover_ : 1 - hover_) : k;
-      const input::Hand& h = hands_.hand[i];
-      if (!h.valid) continue;
-      vr::VROverlayIntersectionParams_t p{};
-      p.vSource = {{h.aim.m[0][3], h.aim.m[1][3], h.aim.m[2][3]}};
-      p.vDirection = {{-h.aim.m[0][2], -h.aim.m[1][2], -h.aim.m[2][2]}};
-      p.eOrigin = vr::TrackingUniverseStanding;
-      vr::VROverlayIntersectionResults_t r{};
-      if (O->ComputeOverlayIntersection(bar_, &p, &r) && r.fDistance > 0.05f) {
-        pointing = i;
-        dist = r.fDistance;
-        at = {r.vPoint.v[0], r.vPoint.v[1], r.vPoint.v[2]};
-        break;
-      }
-    }
-    setHover(pointing);
-    if (pointing < 0) {
-      O->HideOverlay(laser_);
-      return;
-    }
-    const input::Hand& h = hands_.hand[pointing];
-    showLaser(screen::position(h.aim), at, eye);
-    if (h.grabEdge) {
-      grab_ = pointing;
-      // Remember where on the bar the ray touched, so the screen doesn't jump to centre itself on the ray.
-      grabDist_ = dist;
-      vr::HmdMatrix34_t b = screen::barPose(screenXf_, settings_);
-      screen::V3 toMid = screen::position(b) - at;
-      grabOffX_ = screen::dot(toMid, screen::axis(b, 0));
-      grabOffY_ = screen::dot(toMid, screen::axis(b, 1));
-      hands_.buzz(grab_, 0.6f, 0.03f);
-      app::logf("grab: picked up with the %s hand (%s pose), %.2f m along the ray", grab_ ? "right" : "left",
-                h.poseName, dist);
-      showBar();
-    }
-  }
-
-  void setHover(int hand) {
-    if (hand == hover_) return;
-    if (hand >= 0) hands_.buzz(hand, 0.25f, 0.01f);  // a tick when the ray finds the bar
-    hover_ = hand;
-    showBar();
-  }
-
-  void endGrab() {
-    app::logf("grab: put down %.2f m away, %.2f m wide, %.2f m above the eyes", settings_.distance, settings_.width,
-              settings_.height);
-    grab_ = -1;
-    settings_.clamp();
-    settings_.save(settingsPath_);
-    vr::VROverlay()->HideOverlay(laser_);
-    showBar();
-  }
-
-  void showLaser(screen::V3 from, screen::V3 to, screen::V3 eye) {
-    float len = screen::length(to - from);
-    if (len < 0.02f) return;
-    auto O = vr::VROverlay();
-    vr::HmdMatrix34_t m = screen::laserPose(from, to, eye);
-    // The strip's texture is 8 x 128; texel aspect stretches it to the ray's length at kLaserWidth wide.
-    O->SetOverlayTexelAspect(laser_, kLaserWidth * 128.0f / (8.0f * len));
-    O->SetOverlayTransformAbsolute(laser_, vr::TrackingUniverseStanding, &m);
-    O->ShowOverlay(laser_);
-  }
-
-  // The card's sound follows the card: on for a real one, off for the test picture or none.
+  // The card's sound follows the card: on for a real one (unless turned off), off for the test picture or none.
   void syncAudio() {
     const cap::DeviceInfo* d = capture_.current();
-    std::string want = d && d->backend != cap::Backend::Test ? d->id : "";
+    std::string want = d && d->backend != cap::Backend::Test && settings_.sound ? d->id : "";
     if (want == audioFor_) return;
     audioFor_ = want;
     if (want.empty()) audio_.stop();
     else audio_.start(d->vid, d->pid, d->name);
-    panelDirty_ = true;
-  }
-
-  // The screen goes in front of the head once the headset is tracking, and again on Recenter.
-  void placeIfNeeded() {
-    if (placed_) return;
-    vr::TrackedDevicePose_t pose{};
-    vr::VRSystem()->GetDeviceToAbsoluteTrackingPose(vr::TrackingUniverseStanding, 0, &pose, 1);
-    if (!pose.bPoseIsValid) return;
-    anchor_ = pose.mDeviceToAbsoluteTracking;
-    screenXf_ = screen::screenPose(anchor_, settings_);
-    placed_ = true;
-    applyShape();
-    app::logf("screen placed: %.2f m away, %.2f m wide, %.0f degrees, curvature %.3f", settings_.distance,
-              settings_.width, screen::degreesWide(settings_), screen::curvature(settings_));
+    layerDirty_ = true;
   }
 
   void showFrame() {
@@ -694,27 +504,24 @@ class App {
     capture_.gotFrame();
     size_t stride = 0;
     auto c0 = Clock::now();
-    uint8_t* dst = gpu_.begin(screen_, f->mode.w, f->mode.h, &stride);
+    uint8_t* dst = gpu_.beginVideo(f->mode.w, f->mode.h, &stride);
     std::string err;
     bool ok = dst && conv_.toRGBA(f->mode.fmt, f->data.data(), f->len, f->mode.w, f->mode.h, dst, stride, f->matrix,
                                   f->range, &err);
     double convertMs = msSince(c0);
     auto arrived = f->arrived;
     size_t bytes = f->len;
-    uint32_t w = f->mode.w, h = f->mode.h;
     capture_.box().release();
     if (!ok) {
       if (++badFrames_ % 60 == 1) app::logf("frame not shown: %s", dst ? err.c_str() : "no GPU memory");
       return;
     }
-    fx::Sharpen sharp = fx::sharpenFor(settings_.sharpen);
-    vr::EVROverlayError e = gpu_.finish(screen_, sharp);
-    if (e != vr::VROverlayError_None && ++badFrames_ % 60 == 1) app::logf("SetOverlayTexture: %d", int(e));
-    stats_.add(msSince(arrived), convertMs, bytes, sharp.on() && gpu_.canSharpen() ? gpu_.lastSharpenMs() : -1);
-    setTextureSize(w, h);
+    gpu_.finishVideo();
+    dirty_ = true;
+    stats_.add(msSince(arrived), convertMs, bytes);
     if (!shownCard_.empty()) {
       shownCard_.clear();
-      panelDirty_ = true;
+      layerDirty_ = true;
     }
   }
 
@@ -735,14 +542,13 @@ class App {
                  "A Switch 2 only sends a picture when it's in its dock."};
         break;
       case State::Blocked:
-        head = "The capture card needs one setup step";
-        lines = {capture_.problem(),
-                 "In Desktop Mode, open Konsole and type:  sh ~/.local/share/FrameGrab/app/allow-usb.sh"};
+        head = "The capture card can't be opened";
+        lines = {capture_.problem(), "Unplug it and plug it back in. If that doesn't help, restart FrameGrab."};
         break;
       case State::Searching:
         head = capture_.problem().empty() ? "Plug in your capture card" : capture_.problem();
         lines = {"Use the Frame's USB-C port. A USB-C hub with power going in keeps the battery charged.",
-                 "No card? Open the SteamVR dashboard, pick FrameGrab, and press the source button for a test picture."};
+                 "No card? Press the gear (top right) and pick the test picture."};
         break;
     }
     std::string key = head;
@@ -751,42 +557,42 @@ class App {
     shownCard_ = key;
     ui::Canvas c(1920, 1080);
     ui::drawCard(c, head, lines);
-    gpu_.upload(screen_, c.rgba().data(), 1920, 1080);
-    setTextureSize(1920, 1080);
-    panelDirty_ = true;
+    size_t stride = 0;
+    if (uint8_t* dst = gpu_.beginVideo(1920, 1080, &stride)) {
+      memcpy(dst, c.rgba().data(), size_t(1920) * 1080 * 4);
+      gpu_.finishVideo();
+      dirty_ = true;
+    }
+    layerDirty_ = true;
   }
 
-  // A card sending 1280x1024 still makes a 16:9 screen: the texels are stretched instead of the screen changing shape.
-  void setTextureSize(uint32_t w, uint32_t h) {
-    if (w == texW_ && h == texH_) return;
-    texW_ = w;
-    texH_ = h;
-    vr::VROverlay()->SetOverlayTexelAspect(screen_, screen::texelAspect(w, h));
-    app::logf("screen: picture is %ux%u, shown at 16:9 (texel aspect %.3f)", w, h, screen::texelAspect(w, h));
-  }
-
-  void drawPanel() {
-    ui::PanelState st;
-    st.settings = &settings_;
-    st.screenShown = screenShown_;
-    st.canSharpen = gpu_.canSharpen();
+  ui::LayerState layerState() {
+    ui::LayerState st;
+    st.gear = gearShown_;
+    st.open = open_;
     st.sourceLabel = capture_.sourceLabel();
     st.pictureLabel = capture_.pictureLabel();
     const cap::DeviceInfo* d = capture_.current();
+    bool realCard = d && d->backend != cap::Backend::Test;
+    st.soundOn = settings_.sound;
+    st.sharpenOn = gpu_.canSharpen() && settings_.sharpen > 0;
+    st.sharpenLabel = gpu_.canSharpen() ? fx::sharpenName(settings_.sharpen) : "Not on this GPU";
+    std::string snd = audio_.status();
+    if (snd.rfind("Sound: ", 0) == 0) snd = snd.substr(7);
+    st.soundLabel = !settings_.sound ? "Off" : (realCard ? snd : "On (the card's sound plays when there is one)");
     char b[256];
     switch (capture_.state()) {
       case State::Live:
         st.live = true;
         st.headline = "Live: " + (d ? d->name : std::string("?"));
-        snprintf(b, sizeof b, "%s%s%s%s%s", capture_.mode().text().c_str(), app::kDot,
-                 d ? cap::backendName(d->backend) : "", app::kDot,
-                 d && d->backend != cap::Backend::Test ? audio_.status().c_str() : "no sound");
+        snprintf(b, sizeof b, "%s%s%s", capture_.mode().text().c_str(), app::kDot,
+                 d ? cap::backendName(d->backend) : "");
         st.detail = b;
-        snprintf(b, sizeof b, "%.0f fps on screen%s%.0f ms inside FrameGrab%s%.1f ms to unpack", stats_.fps, app::kDot,
+        snprintf(b, sizeof b, "%.0f fps%s%.0f ms inside FrameGrab%s%.1f ms to unpack", stats_.fps, app::kDot,
                  stats_.delay, app::kDot, stats_.convert);
         st.hint = b;
-        if (stats_.sharpen >= 0) {
-          snprintf(b, sizeof b, "%s%.1f ms to sharpen", app::kDot, stats_.sharpen);
+        if (settings_.sharpen > 0 && gpu_.lastSharpenMs() >= 0) {
+          snprintf(b, sizeof b, "%s%.1f ms to sharpen", app::kDot, gpu_.lastSharpenMs());
           st.hint += b;
         }
         break;
@@ -801,45 +607,58 @@ class App {
         st.hint = capture_.mode().text();
         break;
       case State::Blocked:
-        st.headline = "One setup step needed";
+        st.headline = "The card can't be opened";
         st.detail = capture_.problem();
-        st.hint = "Desktop Mode, Konsole:  sh ~/.local/share/FrameGrab/app/allow-usb.sh";
+        st.hint = "Unplug it and plug it back in.";
         break;
       case State::Searching:
         st.headline = capture_.problem().empty() ? "No capture card found" : capture_.problem();
         st.detail = "Plug it into the Frame's USB-C port.";
-        st.hint = "Or press the source button below for the test picture.";
+        st.hint = "Or press Picture from, below, for the test picture.";
         break;
     }
-    ui::Canvas c(ui::Panel::kW, ui::Panel::kH);
-    panel_.draw(c, st);
-    gpu_.upload(dash_, c.rgba().data(), ui::Panel::kW, ui::Panel::kH);
-    panelDirty_ = false;
+    return st;
   }
 
+  void drawLayer() {
+    layerDirty_ = false;
+    dirty_ = true;
+    if (!open_ && !gearShown_) {
+      gpu_.hideLayer();
+      return;
+    }
+    int dw = 0, dh = 0;
+    SDL_Vulkan_GetDrawableSize(win_, &dw, &dh);
+    if (dw <= 0 || dh <= 0) return;
+    if (!canvas_ || canvas_->w() != dw || canvas_->h() != dh) canvas_ = std::make_unique<ui::Canvas>(dw, dh);
+    layer_.draw(*canvas_, layerState());
+    gpu_.setLayer(canvas_->rgba().data(), uint32_t(dw), uint32_t(dh));
+  }
+
+  SDL_Window* win_ = nullptr;
   screen::Settings settings_;
   std::string settingsPath_;
   Capture capture_{settings_};
-  gpu::Uploader gpu_;
+  gpu::Renderer gpu_;
   cap::Converter conv_;
-  ui::Panel panel_;
   audio::Loop audio_;
   std::string audioFor_;
   Rolling stats_;
-  vr::VROverlayHandle_t screen_ = 0, room_ = 0, bar_ = 0, laser_ = 0, dash_ = 0, thumb_ = 0;
-  static constexpr float kLaserWidth = 0.006f;
-  vr::HmdMatrix34_t anchor_{};    // the head when the screen was last recentred (the lights circle it)
-  vr::HmdMatrix34_t screenXf_{};  // where the screen is now
-  uint32_t texW_ = 0, texH_ = 0;
-  input::Controllers hands_;
-  int hover_ = -1, grab_ = -1;    // which hand points at the bar, and which is carrying the screen
-  float grabDist_ = 0, grabOffX_ = 0, grabOffY_ = 0;
-  bool barLit_ = false, barStyled_ = false;
-  Clock::time_point lastInteract_ = Clock::now();
-  bool placed_ = false, running_ = true, panelDirty_ = true, screenShown_ = true;
+  ui::Layer layer_;
+  std::unique_ptr<ui::Canvas> canvas_;
+  Clock::time_point lastMouse_{};
+  bool running_ = true, dirty_ = true, layerDirty_ = true, open_ = false, gearShown_ = false;
   std::string pressed_, shownCard_;
-  uint64_t badFrames_ = 0;
+  uint64_t badFrames_ = 0, presents_ = 0, badPresents_ = 0;
 };
+
+// Only one FrameGrab at a time: two would fight over the capture card.
+bool firstCopy() {
+  static int fd = -1;
+  std::string path = app::dataDir() + "/framegrab.lock";
+  fd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  return fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0;
+}
 
 }  // namespace
 
@@ -855,10 +674,14 @@ int main(int argc, char** argv) {
     ui::drawIcon(c);
     return c.savePng(argv[2]) ? 0 : 1;
   }
+  if (!firstCopy()) {
+    fprintf(stderr, "FrameGrab is already running.\n");
+    return 0;
+  }
   app::setLogFile(app::dataDir() + "/framegrab.log");
   app::logf("FrameGrab %s %s", app::kVersion, mode.c_str());
-  if (mode == "--install") return installManifest(true);
-  if (mode == "--uninstall") return installManifest(false);
-  App a;
-  return a.run(mode == "--open");
+  bool windowed = false;
+  for (int i = 1; i < argc; ++i) windowed |= std::string(argv[i]) == "--windowed";
+  WindowApp a;
+  return a.run(windowed);
 }

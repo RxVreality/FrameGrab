@@ -3,8 +3,9 @@
 Plug an HDMI capture card into your Steam Frame and play a Switch 2 (or any console, camera or PC) on a big screen
 in the headset, like Meta's HDMI Link on a Quest.
 
-**Status: early.** It has shown a console through a capture card on a real Frame, with sound. Every build is also
-tested on an ARM64 machine against a simulated SteamVR, including a simulated controller carrying the screen.
+**Status: early.** The SteamVR-overlay version (0.1) has shown a console through a capture card on a real Frame, with
+sound. This version (0.2) is one ordinary window instead; every build is tested on an ARM64 machine in a real X window
+driven by a pretend mouse, but it hasn't been tried in the headset yet.
 
 ## How it works
 
@@ -13,15 +14,15 @@ SteamOS on the Frame has no driver for USB video devices
 capture card over USB itself, with its own small UVC driver (`src/capture_usb.cpp`). If the kernel driver is there
 (Valve turns it on, or you built it yourself), FrameGrab uses that instead (`src/capture_v4l2.cpp`).
 
-The picture goes to SteamVR as an overlay: a curved 16:9 screen that floats in front of you over whatever the Frame
-is showing.
+FrameGrab is one window (SDL2 and Vulkan) that shows the card's picture at 16:9. Start it from the Steam library and
+the Frame puts it on its own virtual screen, like any game, so the Frame's own controls do the rest: theater mode,
+moving it, distance and curvature.
 
-- **Move it like any SteamVR panel:** point a controller at the bar under the screen (it lights up and a pointer
-  appears), hold the trigger or grip, and carry it. While holding, the stick pushes it away or pulls it closer
-  (up/down) and makes it bigger or smaller (right/left). It always stays upright and turns to face you.
-- **The rest is in the SteamVR dashboard** (FrameGrab's tab): Recenter, Curved/Flat, Lights (room view, dim, off),
-  Sharpen (off, light, medium, strong), Picture (smoothest / sharpest / sharpest at 30 fps), the source (your card
-  or a test picture), Hide and Quit.
+- **Settings:** point a controller at the window and a gear appears top right. It opens a panel over the right half of
+  the picture, so the game stays in view: Picture (smoothest / sharpest / sharpest at 30 fps), Picture from (your card
+  or a test picture), Sharpen (off, light, medium, strong), Sound, Quit. Press beside the panel to close it.
+- **Smooth 60 fps:** the installer asks SteamVR to run FrameGrab at 120 Hz with motion smoothing off, so a 60 fps
+  console shows every frame exactly twice.
 
 Tried on a Steam Frame with a Warrky USB 3.0 card (MS2130 chip, `345f:2130`): over the Frame's USB 2 port it sends
 MJPEG at up to 1360x768 at 60 fps or 1920x1080 at 50, with sound.
@@ -42,18 +43,18 @@ MJPEG at up to 1360x768 at 60 fps or 1920x1080 at 50, with sound.
   sharpened keeps 68% of the fine detail of a perfect picture, 768p upscaled to 1080p and sharpened 67%, and the
   card's 1080p mode sharpened 96%. The card's own resolution is what counts.
 
-## Install (on the Frame, in Desktop Mode's Konsole)
+## Install (on the Frame, in Desktop Mode's Konsole, with Steam running)
 
 ```sh
 tar xzf FrameGrab-*-linux-arm64.tar.gz
 sh FrameGrab/install.sh
 ```
 
-On a Steam Frame that's all: SteamOS already lets you use USB devices, so no password is needed. (Elsewhere,
-`allow-usb.sh` adds one udev rule for USB video devices and asks SteamOS updates to keep it.) Then open the SteamVR
-dashboard, press **+**, and pick **FrameGrab**.
+It adds **FrameGrab** to your Steam library (through Steam's own debugging port, `steam-shortcut.py`). On a Steam
+Frame nothing else is needed: SteamOS already lets you use USB devices. (Elsewhere, `allow-usb.sh` adds one udev rule
+for USB video devices and asks SteamOS updates to keep it.)
 
-Check a card without SteamVR: `~/.local/share/FrameGrab/app/framegrab --probe --png /tmp/card.png`
+Check a card without the window: `~/.local/share/FrameGrab/app/framegrab --probe --png /tmp/card.png`
 
 ## Building
 

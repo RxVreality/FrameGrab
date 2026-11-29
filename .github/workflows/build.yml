@@ -25,7 +25,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config g++ file curl bzip2 \
-            libcairo2-dev libfreetype-dev libvulkan-dev mesa-vulkan-drivers libpulse-dev glslang-tools
+            libcairo2-dev libfreetype-dev libvulkan-dev mesa-vulkan-drivers libpulse-dev libsdl2-dev glslang-tools \
+            xvfb xdotool imagemagick python3
 
       - uses: actions/cache@v4
         with:
@@ -39,7 +40,7 @@ jobs:
         run: sh packaging/linux/make-release.sh 0.0.0-${GITHUB_SHA::7}
         shell: bash
 
-      - name: Install it and run it against a simulated SteamVR
+      - name: Install it, and drive its window with a pretend mouse
         run: sh tests/test_frame_run.sh build/release-frame/FrameGrab-*-linux-arm64.tar.gz build/frame-run
 
       - name: Hand over the download and the pictures (draft release ci-latest)
@@ -52,7 +53,7 @@ jobs:
           cp build/release-frame/*.tar.gz build/release-frame/*.sha256 build/out/ 2>/dev/null || true
           tar czf build/out/pictures.tar.gz -C build pictures frame-run 2>/dev/null || true
           # Everything needed to run tests/test_frame_run.sh on a real headset, in /tmp, against the simulated SteamVR.
-          tar czf build/out/frame-test-kit.tar.gz dist tests/test_frame_run.sh
+          tar czf build/out/frame-test-kit.tar.gz dist tests
           # main is ci-latest. A branch started by hand (workflow_dispatch) gets its own, so it can't replace main's.
           TAG=ci-latest
           if [ "$GITHUB_REF_NAME" != main ]; then TAG="ci-$(printf %s "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9._-' '-')"; fi

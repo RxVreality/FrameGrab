@@ -1,18 +1,18 @@
 #!/bin/sh
-# Installs FrameGrab on a Steam Frame, in your home folder. Run it from the unpacked folder, as your normal user.
-# Capture cards also need the one-time USB permission step (allow-usb.sh), which needs your password once;
-# this script offers to run it when it can ask you, and says how otherwise.
-#   sh install.sh             install, and offer the USB step
-#   sh install.sh --no-usb    install only (installers that can't ask questions use this)
+# Installs FrameGrab on a Steam Frame, in your home folder, and puts it in your Steam library. Run it from the
+# unpacked folder, as your normal user. Start FrameGrab from the library: the Frame then shows it on its own virtual
+# screen, with theater mode, distance and curvature.
+#   sh install.sh              install and add it to the Steam library
+#   sh install.sh --no-steam   install only (no library entry)
 set -eu
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 APP=$HOME/.local/share/FrameGrab/app
 LAUNCHER=$HOME/.local/share/applications/framegrab.desktop
-STEAMVR=${FRAMEGRAB_STEAMVR:-/opt/steamvr}
-ASK_USB=1
+NAME=FrameGrab
+STEAM=1
 for a in "$@"; do
-  [ "$a" = --no-usb ] && ASK_USB=0
+  [ "$a" = --no-steam ] && STEAM=0
 done
 
 die() {
@@ -22,7 +22,6 @@ die() {
 
 [ "$(id -u)" -ne 0 ] || die "Run this as your normal user, without sudo."
 [ "$(uname -m)" = aarch64 ] || die "This is the Steam Frame build (ARM64), and this machine is $(uname -m)."
-[ -d "$STEAMVR" ] || die "SteamVR wasn't found in $STEAMVR. Is this a Steam Frame?"
 
 # Close a running copy before replacing it.
 pkill -x framegrab 2>/dev/null || true
@@ -31,6 +30,14 @@ while pgrep -x framegrab >/dev/null 2>&1 && [ "$tries" -lt 30 ]; do
   sleep 0.1
   tries=$((tries + 1))
 done
+
+# FrameGrab 0.1 was a SteamVR overlay with an app manifest. Take that out of SteamVR with the old program, which knows
+# how, before it's replaced.
+if [ -f "$APP/framegrab.vrmanifest" ]; then
+  "$APP/framegrab" --uninstall >/dev/null 2>&1 && echo "Took the old SteamVR overlay version out of SteamVR." || true
+  rm -f "$APP/framegrab.vrmanifest"
+fi
+rm -rf "$APP/input"
 
 mkdir -p "$APP" "$(dirname "$LAUNCHER")"
 # New files go in beside the old ones and are renamed over them, so nothing is ever half written.
@@ -41,37 +48,43 @@ put() {
 }
 put framegrab 755
 put open-framegrab.sh 755
+put steam-shortcut.py 755
 put allow-usb.sh 755
 put uninstall.sh 755
 put framegrab.png 644
 put LICENSE 644
 put THIRD_PARTY_NOTICES.md 644
-rm -rf "$APP/fonts" "$APP/input"
-cp -R "$HERE/fonts" "$HERE/input" "$APP/"
+rm -rf "$APP/fonts"
+cp -R "$HERE/fonts" "$APP/"
 
-# Both name the install folder in full: SteamVR and the dashboard start the program from somewhere else.
-sed "s|@APP@|$APP|g" "$HERE/framegrab.vrmanifest.in" > "$APP/framegrab.vrmanifest"
 sed "s|@APP@|$APP|g" "$HERE/framegrab.desktop.in" > "$LAUNCHER.new"
 chmod 644 "$LAUNCHER.new"
 mv -f "$LAUNCHER.new" "$LAUNCHER"
+echo "FrameGrab is installed in $APP"
 
-# Tell SteamVR about it, if SteamVR is running. Not fatal: the + menu entry works without it.
-if "$APP/framegrab" --install >/dev/null 2>&1; then
-  echo "SteamVR knows about FrameGrab."
-else
-  echo "SteamVR wasn't reachable, which is fine: FrameGrab is still in the dashboard's + menu."
+if [ "$STEAM" = 1 ]; then
+  if APPID=$(env -u LD_LIBRARY_PATH python3 -I "$APP/steam-shortcut.py" add "$NAME" "$APP/open-framegrab.sh" "$APP" 2>/dev/null); then
+    echo "It's in your Steam library as \"$NAME\"."
+    # The window gamescope gives it: 1080p, not its default 720p.
+    env -u LD_LIBRARY_PATH python3 -I "$APP/steam-shortcut.py" resolution "$APPID" 1920x1080 >/dev/null 2>&1 || true
+    # 120 Hz for this one app, so a 60 fps console shows every frame exactly twice (no judder), and SteamVR's motion
+    # smoothing off (it would invent frames in a video).
+    VRCMD=/opt/steamvr/bin/linuxarm64/vrcmd
+    if [ -x "$VRCMD" ] && pgrep -x vrserver >/dev/null 2>&1; then
+      env -u LD_LIBRARY_PATH timeout 20 "$VRCMD" --set-settings-int "steam.app.$APPID.preferredRefreshRate" 120 >/dev/null 2>&1 &&
+        env -u LD_LIBRARY_PATH timeout 20 "$VRCMD" --set-settings-int "steam.app.$APPID.motionSmoothingOverride" 0 >/dev/null 2>&1 &&
+        echo "SteamVR runs it at 120 Hz with motion smoothing off." ||
+        echo "SteamVR's per-app settings weren't set (pick 120 Hz for FrameGrab in SteamVR's settings if 60 fps judders)."
+    fi
+  else
+    echo "Steam wasn't reachable, so FrameGrab isn't in the library yet. Run this again with Steam running."
+  fi
 fi
 
-echo "FrameGrab is installed in $APP"
-if "$APP/allow-usb.sh" --check >/dev/null 2>&1; then
-  echo "USB capture cards are already allowed (SteamOS does this itself on the Frame)."
-elif [ "$ASK_USB" = 1 ] && [ -t 0 ]; then
-  echo
-  "$APP/allow-usb.sh" || echo "The USB step didn't finish. Run it any time: sh $APP/allow-usb.sh"
-else
+if ! "$APP/allow-usb.sh" --check >/dev/null 2>&1; then
   echo
   echo "One more step for capture cards (once, needs your password):"
   echo "  sh $APP/allow-usb.sh"
 fi
 echo
-echo "To start: open the SteamVR dashboard, press +, and pick FrameGrab."
+echo "To start: Steam library, FrameGrab. Point a controller at the window and press the gear for settings."

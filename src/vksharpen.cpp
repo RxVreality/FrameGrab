@@ -3,9 +3,9 @@
 #include <cstdint>
 #include <vector>
 
-// Made from src/shaders/*.comp by glslangValidator at build time (CMakeLists.txt, add_shader).
-#include "shaders/sharpen_buf.h"
-#include "shaders/sharpen_img.h"
+// Made from src/shaders/*.comp by glslangValidator at build time (CMakeLists.txt, add_shader_file).
+#include "sharpen_buf.h"
+#include "sharpen_img.h"
 
 namespace gpu {
 
@@ -93,7 +93,7 @@ bool SharpenPass::init(VkPhysicalDevice pd, VkDevice dev, uint32_t queueFamily, 
   if (bits && props.limits.timestampPeriod > 0) {
     VkQueryPoolCreateInfo qp{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qp.queryType = VK_QUERY_TYPE_TIMESTAMP;
-    qp.queryCount = 2;
+    qp.queryCount = 2 * kTimers;
     if (vkCreateQueryPool(dev_, &qp, nullptr, &timer_) == VK_SUCCESS) {
       tickNs_ = props.limits.timestampPeriod;
       tickMask_ = bits >= 64 ? ~0ull : ((1ull << bits) - 1);
@@ -117,7 +117,7 @@ void SharpenPass::destroy() {
   timer_ = VK_NULL_HANDLE;
   pool_ = VK_NULL_HANDLE;
   dev_ = VK_NULL_HANDLE;
-  timed_ = false;
+  for (bool& t : timed_) t = false;
 }
 
 VkImageView SharpenPass::view(VkImage img) {
@@ -200,10 +200,11 @@ void SharpenPass::release(Binding& b) {
 }
 
 void SharpenPass::record(VkCommandBuffer cmd, const Binding& b, VkImage src, VkImage dst, VkImageLayout dstFrom,
-                         VkImageLayout dstTo, uint32_t w, uint32_t h, fx::Sharpen s) {
-  timed_ = false;
+                         VkImageLayout dstTo, uint32_t w, uint32_t h, fx::Sharpen s, uint32_t slot) {
+  slot %= kTimers;
+  timed_[slot] = false;
   if (!ready() || !b.ok()) return;
-  if (timer_) vkCmdResetQueryPool(cmd, timer_, 0, 2);
+  if (timer_) vkCmdResetQueryPool(cmd, timer_, 2 * slot, 2);
   VkImageMemoryBarrier bar[2]{};
   for (auto& x : bar) {
     x.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -224,7 +225,7 @@ void SharpenPass::record(VkCommandBuffer cmd, const Binding& b, VkImage src, VkI
   vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
                        0, nullptr, b.fromImage ? 2 : 1, bar);
   // Start the stopwatch once everything before has finished, so it times the sharpening and not the wait.
-  if (timer_) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timer_, 0);
+  if (timer_) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timer_, 2 * slot);
 
   int which = b.fromImage ? 1 : 0;
   vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_[which]);
@@ -240,15 +241,16 @@ void SharpenPass::record(VkCommandBuffer cmd, const Binding& b, VkImage src, VkI
   vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0,
                        nullptr, 1, &bar[0]);
   if (timer_) {
-    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timer_, 1);
-    timed_ = true;
+    vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timer_, 2 * slot + 1);
+    timed_[slot] = true;
   }
 }
 
-double SharpenPass::lastMs() {
-  if (!timed_ || !timer_) return -1;
+double SharpenPass::lastMs(uint32_t slot) {
+  slot %= kTimers;
+  if (!timed_[slot] || !timer_) return -1;
   uint64_t t[2] = {0, 0};
-  if (vkGetQueryPoolResults(dev_, timer_, 0, 2, sizeof t, t, sizeof t[0], VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+  if (vkGetQueryPoolResults(dev_, timer_, 2 * slot, 2, sizeof t, t, sizeof t[0], VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
     return -1;
   uint64_t d = (t[1] - t[0]) & tickMask_;
   return double(d) * tickNs_ / 1e6;
