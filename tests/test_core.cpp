@@ -407,77 +407,26 @@ void testAssembler() {
 
 // ---------------------------------------------------------------- screen maths and settings
 
-void testScreen() {
-  screen::Settings s;
-  vr::HmdMatrix34_t head = screen::yawPose(0, 0.5f, 1.6f, 0.2f);
-  auto p = screen::screenPose(head, s);
-  check(std::fabs(p.m[0][3] - 0.5f) < 1e-4 && std::fabs(p.m[2][3] - (0.2f - s.distance)) < 1e-4 &&
-            std::fabs(p.m[1][3] - 1.6f) < 1e-4,
-        "looking down -Z, the screen is straight ahead at eye height (%.2f %.2f %.2f)", p.m[0][3], p.m[1][3], p.m[2][3]);
-  check(std::fabs(p.m[2][2] - 1) < 1e-4, "and faces back at the head (its +Z points at the viewer)");
-  // Turned 90 degrees left, so looking down -X.
-  head = screen::yawPose(screen::kPi / 2, 0, 1.6f, 0);
-  p = screen::screenPose(head, s);
-  check(std::fabs(p.m[0][3] + s.distance) < 1e-4 && std::fabs(p.m[2][3]) < 1e-4,
-        "turned left, the screen goes to the left (%.2f, %.2f)", p.m[0][3], p.m[2][3]);
-  // Looking down at the floor while it's placed: the screen still comes out level.
-  vr::HmdMatrix34_t tilted = head;
-  float c = std::cos(-0.8f), sn = std::sin(-0.8f);  // pitch about the head's own X axis
-  for (int r = 0; r < 3; ++r) {
-    float y = head.m[r][1], z = head.m[r][2];
-    tilted.m[r][1] = y * c + z * sn;
-    tilted.m[r][2] = -y * sn + z * c;
-  }
-  p = screen::screenPose(tilted, s);
-  check(std::fabs(p.m[1][1] - 1) < 1e-4 && std::fabs(p.m[0][3] + s.distance) < 1e-3,
-        "placed while looking down, the screen is still level and ahead");
-  s.width = 2.4f, s.distance = 2.2f;
-  float cv = screen::curvature(s);
-  check(std::fabs(cv - 2.4f / (2 * screen::kPi * 2.2f)) < 1e-6, "curvature = width / (2 pi distance) (%.4f)", cv);
-  s.curved = false;
-  check(screen::curvature(s) == 0, "flat is curvature 0");
-  check(std::fabs(screen::degreesWide(s) - 57.2f) < 0.6f, "2.4 m wide at 2.2 m is about 57 degrees (%.1f)",
-        screen::degreesWide(s));
-
-  // A 1280x1024 picture is stretched back to 16:9, not shown squashed.
-  check(std::fabs(screen::texelAspect(1280, 1024) - (16.0f / 9.0f) / 1.25f) < 1e-4 &&
-            std::fabs(screen::texelAspect(1920, 1080) - 1) < 1e-4,
-        "texel aspect makes any picture 16:9 (%.3f for 1280x1024)", screen::texelAspect(1280, 1024));
-
-  // Carrying the screen: wherever the bar goes, the screen sits above it, upright, facing the eye.
-  screen::Settings c2;
-  screen::V3 eye{0.3f, 1.65f, 0.4f};
-  for (screen::V3 bar : {screen::V3{-2, 1.2f, 0.4f}, screen::V3{0.3f, 2.8f, -1.5f}, screen::V3{1.5f, 0.4f, 1.9f}}) {
-    vr::HmdMatrix34_t sp = screen::carriedPose(bar, eye, c2);
-    screen::V3 x = screen::axis(sp, 0), y = screen::axis(sp, 1), z = screen::axis(sp, 2), p = screen::position(sp);
-    screen::V3 toEye = screen::normalize(eye - p);
-    vr::HmdMatrix34_t bp = screen::barPose(sp, c2);
-    check(std::fabs(x.y) < 1e-4 && screen::dot(z, toEye) > 0.9999f && y.y > 0 &&
-              screen::length(screen::position(bp) - bar) < 2e-3,
-          "carried to (%.1f %.1f %.1f): upright, facing the eye, bar where the hand put it", bar.x, bar.y, bar.z);
-  }
-  // The laser strip runs from the controller to the bar and faces the eye.
-  vr::HmdMatrix34_t lp = screen::laserPose({0, 1, 0}, {0, 1, -2}, {0, 1.6f, 0.2f});
-  check(std::fabs(screen::axis(lp, 1).z + 1) < 1e-4 && std::fabs(screen::position(lp).z + 1) < 1e-4,
-        "the laser runs along the ray, centred on it");
-
+void testSettings() {
   std::string path = "/tmp/framegrab-test-settings.txt";
   screen::Settings a;
-  a.distance = 3.1f, a.width = 4.5f, a.curved = false, a.lights = 2, a.device = "ShadowCast 3", a.testPicture = true;
+  a.device = "MACROSILICON WARRKY USB 3.0";
+  a.mode = "1920x1080 50 MJPEG";
+  a.testPicture = true;
+  a.sound = false;
   check(a.save(path), "settings save");
   screen::Settings b;
-  check(b.load(path) && std::fabs(b.distance - 3.1f) < 1e-4 && std::fabs(b.width - 4.5f) < 1e-4 && !b.curved &&
-            b.lights == 2 && b.device == "ShadowCast 3" && b.testPicture,
+  check(b.load(path) && b.device == a.device && b.mode == a.mode && b.testPicture && !b.sound,
         "and load back the same");
+  // A settings file from the overlay version: its screen keys are ignored, the rest is kept.
   FILE* f = fopen(path.c_str(), "w");
-  fputs("distance = 900\nwidth = -3\nlights = 7\nnonsense\n", f);
+  fputs("distance = 2.45\nwidth = 3.32\ncurved = yes\nlights = 2\ndevice = ShadowCast 3\nnonsense\n", f);
   fclose(f);
   screen::Settings z;
-  z.load(path);
-  check(z.distance <= 8 && z.width >= 0.4f && z.lights == 0, "silly values in the file are pulled back into range");
+  check(z.load(path) && z.device == "ShadowCast 3" && z.sound && !z.testPicture,
+        "an old settings file still loads, and sound defaults to on");
   unlink(path.c_str());
 }
-
 }  // namespace
 
 int main() {
@@ -488,7 +437,7 @@ int main() {
   testPickMode();
   testDescriptors();
   testAssembler();
-  testScreen();
+  testSettings();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

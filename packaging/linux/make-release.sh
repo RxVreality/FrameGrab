@@ -14,13 +14,11 @@ NAME=FrameGrab-$VERSION-linux-arm64.tar.gz
 rm -rf "$OUT"
 mkdir -p "$STAGE"
 cp "$DIST/framegrab" "$DIST/framegrab.png" "$STAGE/"
-cp -R "$DIST/fonts" "$DIST/input" "$STAGE/"
+cp -R "$DIST/fonts" "$STAGE/"
 cp "$ROOT/LICENSE" "$STAGE/"
 # The notices, with the full licence texts of what's built in, taken from the sources that were built.
 {
   cat "$ROOT/THIRD_PARTY_NOTICES.md"
-  printf '\n\n## OpenVR licence\n\n'
-  cat "$ROOT/third_party/openvr/LICENSE"
   printf '\n\n## libjpeg-turbo licence\n\n'
   cat "$ROOT/build/deps/share/licenses/libjpeg-turbo-LICENSE.md"
   printf '\n\n## Barlow licence (SIL Open Font License 1.1)\n\n'
@@ -28,9 +26,9 @@ cp "$ROOT/LICENSE" "$STAGE/"
   printf '\n\n## libusb licence (GNU LGPL 2.1)\n\n'
   cat "$ROOT/build/deps/share/licenses/libusb-COPYING"
 } > "$STAGE/THIRD_PARTY_NOTICES.md"
-cp "$HERE/install.sh" "$HERE/uninstall.sh" "$HERE/allow-usb.sh" "$HERE/open-framegrab.sh" "$HERE/framegrab.vrmanifest.in" \
+cp "$HERE/install.sh" "$HERE/uninstall.sh" "$HERE/allow-usb.sh" "$HERE/open-framegrab.sh" "$HERE/steam-shortcut.py" \
   "$HERE/framegrab.desktop.in" "$STAGE/"
-chmod 755 "$STAGE/install.sh" "$STAGE/uninstall.sh" "$STAGE/allow-usb.sh" "$STAGE/open-framegrab.sh"
+chmod 755 "$STAGE/install.sh" "$STAGE/uninstall.sh" "$STAGE/allow-usb.sh" "$STAGE/open-framegrab.sh" "$STAGE/steam-shortcut.py"
 strip --strip-unneeded "$STAGE/framegrab"
 
 # Only libraries known to be on the headset. libusb and libjpeg-turbo are inside the program.
@@ -40,7 +38,7 @@ needed=$(readelf -d "$f" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')
 for lib in $needed; do
   case $lib in
     libc.so.6 | libm.so.6 | libdl.so.2 | libpthread.so.0 | ld-linux-aarch64.so.1) ;;
-    libopenvr_api.so | libcairo.so.2 | libfreetype.so.6 | libvulkan.so.1) ;;
+    libSDL2-2.0.so.0 | libcairo.so.2 | libfreetype.so.6 | libvulkan.so.1) ;;
     *)
       echo "framegrab needs $lib, which the Frame may not have" >&2
       exit 1
