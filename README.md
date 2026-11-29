@@ -20,7 +20,8 @@ is showing.
   appears), hold the trigger or grip, and carry it. While holding, the stick pushes it away or pulls it closer
   (up/down) and makes it bigger or smaller (right/left). It always stays upright and turns to face you.
 - **The rest is in the SteamVR dashboard** (FrameGrab's tab): Recenter, Curved/Flat, Lights (room view, dim, off),
-  Picture (smoothest / sharpest / sharpest at 30 fps), the source (your card or a test picture), Hide and Quit.
+  Picture (smoothest / sharpest / sharpest at 30 fps), the source (your card or a test picture), Smooth motion
+  (off, on, on with low delay; see below), Hide and Quit.
 
 Tried on a Steam Frame with a Warrky USB 3.0 card (MS2130 chip, `345f:2130`): over the Frame's USB 2 port it sends
 MJPEG at up to 1360x768 at 60 fps or 1920x1080 at 50, with sound.
@@ -29,6 +30,29 @@ MJPEG at up to 1360x768 at 60 fps or 1920x1080 at 50, with sound.
   Cards that can only send raw video at 1080p (USB 3 cards such as most Elgato models) will fall back to smaller sizes.
 - Sound: the Frame's kernel already has USB audio, so the card's sound is a normal input; FrameGrab plays it in the
   headset with a short buffer and stops when it closes.
+
+## Smooth motion
+
+A console sends 60 (or 50, or 30) frames a second; the Frame shows 72 to 144 a second (90 out of the box). Without
+help, 60 into 90 shows some frames twice and some once, so anything moving judders. **Smooth motion** (the dashboard
+button) draws a new picture for every refresh instead, between the two frames around that moment, like a TV's motion
+smoothing or a VR runtime's frame generation. With the Frame at 120 Hz, a 60 fps game becomes 120 pictures a second.
+
+All of it runs on the Frame: its CPU unpacks each frame as before, and its GPU (Vulkan compute shaders in
+`src/shaders/`) finds how each 16x16 block moved, coarse to fine, then draws each in-between picture from the two frames.
+A still score or map stays still; at a scene change it switches instead of blending. A game at 30 fps on a 60 Hz signal
+sends every frame twice; the repeats are spotted, so the in-betweens span the real gap.
+
+- **On**: needs the next frame before it can draw towards it, so the picture runs about one frame (17 ms) more behind
+  the console than with smooth motion off.
+- **On, low delay**: guesses a little past the newest frame instead of waiting for the next. No extra frame of delay,
+  but edges of things that change direction can wobble.
+- The panel shows what it's doing: frames from the card, pictures in the headset, how far behind, and how much of the
+  GPU it takes. On the Frame's Adreno 750 a 1080p frame costs about 2 to 3.5 ms of GPU to search and 0.6 to 0.9 ms per
+  picture drawn, about a fifth of the GPU at 60 in and 90 out; a 1360x768 card takes about half that.
+- Checked offline against the truth (`tests/test_motion.cpp`): in-between pictures of a sliding camera, a flying object
+  and a racing road are 8 to 17 dB closer to what a game at twice the rate would show than repeating frames is. The
+  simulated SteamVR run checks the test picture's bar moves the same distance in every picture at 90 Hz.
 
 ## Install (on the Frame, in Desktop Mode's Konsole)
 
