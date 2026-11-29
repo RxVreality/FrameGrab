@@ -73,8 +73,13 @@ done
 expect "the window opens on the GPU" "grep -q 'window: 1920x1080' '$LOG'"
 expect "and the GPU can sharpen" "grep -q 'sharpening ready' '$LOG'"
 # The window's own icon is what the Frame's SteamVR dashboard shows for it (gamescope reads _NET_WM_ICON).
-WIN=$(xdotool search --name '^FrameGrab$' 2>/dev/null | head -1)
-expect "the window carries FrameGrab's icon, 256x256" "grep -q 'window icon: 256x256' '$LOG' && xprop -id '$WIN' _NET_WM_ICON | grep -q 'Icon (256 x 256)'"
+# SDL can make more than one X window with the name, so any of them carrying the icon counts.
+icon_ok=no
+for w in $(xdotool search --name '^FrameGrab$' 2>/dev/null); do
+  xprop -id "$w" _NET_WM_ICON 2>/dev/null | grep -q 'Icon (256 x 256)' && icon_ok=yes
+  echo "window $w: $(xprop -id "$w" _NET_WM_ICON 2>&1 | head -1 | cut -c1-80)"
+done
+expect "the window carries FrameGrab's icon, 256x256" "grep -q 'window icon: 256x256' '$LOG' && [ $icon_ok = yes ]"
 
 shot() { import -window root "$OUT/$1.png" 2>/dev/null; }
 px() { convert "$OUT/$1.png" -format "%[fx:int(255*p{$2,$3}.r+0.5)],%[fx:int(255*p{$2,$3}.g+0.5)],%[fx:int(255*p{$2,$3}.b+0.5)]" info: 2>/dev/null; }
