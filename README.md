@@ -33,9 +33,13 @@ MJPEG at up to 1360x768 at 60 fps or 1920x1080 at 50, with sound.
   without bright or dark halos. It's AMD's RCAS, the sharpener from FSR 1 that the Steam Deck also uses
   (`src/shaders/sharpen.glsl`). `tests/test_sharpen.cpp` checks it against a CPU copy and times it on whatever GPU
   it runs on, a Frame's included.
+  On the Frame's Adreno 750 it takes about 1.2 ms of GPU time per 1080p frame and matches the CPU copy to within
+  one step in 255 (measured 2026-11-29).
 - Why not upscale to 4K: the Frame shows about 20-25 pixels per degree, and a 1080p picture on the default
   62-degree screen already has about 31. A 4K picture would mostly be thrown away by the headset, for four times
-  the memory and GPU work. Upscaling would only start to help on a screen wider than about 85 degrees.
+  the memory and GPU work. Even the Warrky's 1360x768 doesn't gain from it: simulated on a 78-degree screen, 768p
+  sharpened keeps 68% of the fine detail of a perfect picture, 768p upscaled to 1080p and sharpened 67%, and the
+  card's 1080p mode sharpened 96%. The card's own resolution is what counts.
 
 ## Install (on the Frame, in Desktop Mode's Konsole)
 

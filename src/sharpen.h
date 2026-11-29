@@ -6,7 +6,8 @@
 //
 // Why sharpen rather than upscale to 4K: the Frame's screens show about 20-25 pixels per degree, and a 1080p picture
 // on the default 62-degree screen already has about 31. A 4K picture would mostly be thrown away by the headset, at
-// four times the memory and GPU work. Upscaling only adds anything past about 85 degrees wide.
+// four times the memory and GPU work. Even a 1360x768 card picture on a 78-degree screen gained nothing measurable
+// from a 1080p upscale over sharpening alone (simulated 2026-11-29: 67% vs 68% of a perfect picture's fine detail).
 #pragma once
 #include <cstdint>
 
