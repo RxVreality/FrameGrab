@@ -190,7 +190,8 @@ class UsbSource : public Source {
       ep_ = s->bulkEp;
       uint32_t bytes = maxPayload;
       if (bytes == 0 || bytes > (8u << 20)) bytes = 512 * 1024;  // nonsense from the card
-      int count = std::max(2, std::min(8, int((8u << 20) / bytes)));
+      // About 2 MB in flight: an MS2130 on USB 2 asks for 15 KB payloads, and 8 of those left only 3 ms of slack.
+      int count = std::max(4, std::min(64, int((2u << 20) / bytes)));
       for (int i = 0; i < count; ++i) addTransfer(false, bytes, 0);
       app::logf("usb: bulk endpoint %02x, %d transfers of %u bytes", ep_, count, bytes);
     } else {

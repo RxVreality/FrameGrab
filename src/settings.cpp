@@ -34,6 +34,7 @@ bool Settings::load(const std::string& path) {
     else if (k == "curved") curved = v == "1" || v == "yes" || v == "true";
     else if (k == "lights") lights = atoi(v.c_str());
     else if (k == "device") device = v;
+    else if (k == "mode") mode = v;
     else if (k == "test_picture") testPicture = v == "1" || v == "yes" || v == "true";
   }
   clamp();
@@ -52,6 +53,7 @@ bool Settings::save(const std::string& path) const {
     f << "curved = " << (curved ? "yes" : "no") << "\n";
     f << "lights = " << lights << "\n";
     f << "device = " << device << "\n";
+    f << "mode = " << mode << "\n";
     f << "test_picture = " << (testPicture ? "yes" : "no") << "\n";
     if (!f) return false;
   }

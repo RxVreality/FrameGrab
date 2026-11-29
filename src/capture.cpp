@@ -14,6 +14,20 @@ std::string Mode::text() const {
   return b;
 }
 
+std::string Mode::key() const {
+  char b[64];
+  snprintf(b, sizeof b, "%ux%u %g %s", w, h, fps, formatName(fmt));
+  return b;
+}
+
+std::string Mode::label() const {
+  char b[64];
+  snprintf(b, sizeof b, "%ux%u  \u00b7  %.0f fps", w, h, fps);
+  return b;
+}
+
+bool Mode::wide() const { return h && std::fabs(double(w) / h / (16.0 / 9.0) - 1.0) < 0.01; }
+
 const char* backendName(Backend b) {
   switch (b) {
     case Backend::V4L2: return "kernel";
@@ -68,10 +82,11 @@ Mode pickMode(const std::vector<Mode>& modes, uint32_t maxH) {
   auto score = [&](const Mode& m) {
     // Lexicographic: smooth first (a 60 fps game at 30 is the worst outcome), then sharp, then no decode.
     double smooth = std::min(m.fps, 60.0) >= 59.0 ? 2 : (m.fps >= 29.0 ? 1 : 0);
+    double wide = m.wide() ? 1 : 0;
     double px = double(m.w) * m.h;
     double raw = isCompressed(m.fmt) ? 0 : 1;
     double fpsTie = std::min(m.fps, 120.0);
-    return std::make_tuple(smooth, px, raw, fpsTie);
+    return std::make_tuple(smooth, wide, px, raw, fpsTie);
   };
   bool have = false;
   for (const Mode& m : modes) {
@@ -86,6 +101,32 @@ Mode pickMode(const std::vector<Mode>& modes, uint32_t maxH) {
     best = *std::min_element(modes.begin(), modes.end(), [](const Mode& a, const Mode& b) { return a.h < b.h; });
   }
   return best;
+}
+
+std::vector<Mode> pictureChoices(const std::vector<Mode>& modes, uint32_t maxH) {
+  std::vector<Mode> out;
+  auto add = [&](const Mode& m) {
+    if (m.fmt == PixelFormat::Unknown) return;
+    for (auto& o : out)
+      if (o == m) return;
+    out.push_back(m);
+  };
+  add(pickMode(modes, maxH));
+  // Sharpest 16:9, at the best rate it has (up to 60), raw before compressed.
+  auto sharpest = [&](double minFps, double maxFps) {
+    Mode best;
+    auto score = [](const Mode& m) {
+      return std::make_tuple(double(m.w) * m.h, std::min(m.fps, 60.0), isCompressed(m.fmt) ? 0.0 : 1.0);
+    };
+    for (const Mode& m : modes)
+      if (m.wide() && m.h <= maxH && m.fps >= minFps && m.fps <= maxFps && m.fmt != PixelFormat::Unknown &&
+          (best.fmt == PixelFormat::Unknown || score(m) > score(best)))
+        best = m;
+    return best;
+  };
+  add(sharpest(20, 1000));
+  add(sharpest(29, 31));
+  return out;
 }
 
 std::vector<DeviceInfo> listDevices(bool includeTest, std::vector<std::string>* problems) {

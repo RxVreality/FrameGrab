@@ -43,7 +43,8 @@ int main(int argc, char** argv) {
     st.detail = k.detail;
     st.hint = k.hint;
     st.sourceLabel = k.source;
-    if (k.live) p.setHover("bigger");
+    st.pictureLabel = k.live ? "1360x768  \u00b7  60 fps  (smoothest)" : "Best for the card";
+    if (k.live) p.setHover("picture");
     p.draw(c, st);
     save(c, k.name);
   }
@@ -60,6 +61,7 @@ int main(int argc, char** argv) {
     st.detail = "1920x1080 60 fps YUYV  ·  test";
     st.hint = "60 fps on screen";
     st.sourceLabel = "Test picture";
+    st.pictureLabel = "1920x1080  \u00b7  30 fps";
     st.screenShown = false;
     p.setPressed("lights");
     p.draw(c, st);
@@ -90,6 +92,9 @@ int main(int argc, char** argv) {
     ui::Canvas c(256, 256);
     ui::drawIcon(c);
     save(c, "icon");
+    ui::Canvas bar(512, 128);
+    ui::drawGrabBar(bar);
+    save(bar, "grab-bar");
   }
 
   // One frame of the test picture, through the real source and the real converter.

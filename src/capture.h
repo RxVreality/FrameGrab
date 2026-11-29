@@ -22,6 +22,9 @@ struct Mode {
   uint32_t w = 0, h = 0;
   double fps = 0;  // frames per second
   std::string text() const;
+  std::string key() const;    // "1360x768 60 MJPEG": how a chosen mode is saved in the settings
+  std::string label() const;  // "1360x768 \u00b7 60 fps": what the panel shows
+  bool wide() const;          // 16:9 (within 1%), the shape of every HDMI console picture
   bool operator==(const Mode& o) const { return fmt == o.fmt && w == o.w && h == o.h && fps == o.fps; }
 };
 
@@ -89,8 +92,12 @@ class Source {
 std::vector<DeviceInfo> listDevices(bool includeTest, std::vector<std::string>* problems);
 std::unique_ptr<Source> openSource(const DeviceInfo& d, std::string* err);
 
-// The mode to use: 60 fps or more first, then the most pixels up to maxH lines, then raw over compressed (no decode).
+// The mode to use: 60 fps or more first, then 16:9 (a 5:4 mode squashes the picture), then the most pixels up to
+// maxH lines, then raw over compressed (no decode).
 Mode pickMode(const std::vector<Mode>& modes, uint32_t maxH = 1080);
+// What the Picture button steps through, best first: the smooth one (pickMode), the sharpest 16:9 at its best rate,
+// and the sharpest 16:9 at 30 fps (for 30 fps games). No repeats.
+std::vector<Mode> pictureChoices(const std::vector<Mode>& modes, uint32_t maxH = 1080);
 
 // Backends, each in its own file.
 std::vector<DeviceInfo> listV4L2(std::vector<std::string>* problems);

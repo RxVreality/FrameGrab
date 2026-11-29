@@ -67,10 +67,11 @@ add_dependencies(motion shaders)
 target_include_directories(motion PRIVATE ${CMAKE_BINARY_DIR})
 target_link_libraries(motion PUBLIC ${VULKAN_LIBRARIES})
 
-add_executable(framegrab src/main.cpp src/vkupload.cpp src/audio.cpp src/smooth.cpp)
+add_executable(framegrab src/main.cpp src/vkupload.cpp src/audio.cpp src/input.cpp src/smooth.cpp)
 target_link_libraries(framegrab PRIVATE core motion openvr_api ${VULKAN_LIBRARIES} ${CMAKE_DL_LIBS})
 add_custom_command(TARGET framegrab POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/third_party/fonts/Barlow ${CMAKE_SOURCE_DIR}/dist/fonts
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/input ${CMAKE_SOURCE_DIR}/dist/input
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_SOURCE_DIR}/third_party/openvr/bin/linuxarm64/libopenvr_api.so ${CMAKE_SOURCE_DIR}/dist/
   COMMAND $<TARGET_FILE:framegrab> --write-icon ${CMAKE_SOURCE_DIR}/dist/framegrab.png
   VERBATIM)

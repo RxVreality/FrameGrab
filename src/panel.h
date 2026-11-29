@@ -45,6 +45,7 @@ struct PanelState {
   std::string detail;        // mode and numbers, or what to do
   std::string hint;          // a second line of advice
   std::string sourceLabel;   // the card or "Test picture"
+  std::string pictureLabel;  // "1360x768 \u00b7 60 fps"
   bool screenShown = true;
 };
 
@@ -65,5 +66,8 @@ class Panel {
 // The screen's own message when there's no picture: a headline and a few lines under it.
 void drawCard(Canvas& c, const std::string& headline, const std::vector<std::string>& lines);
 void drawIcon(Canvas& c);
+// The grab bar under the screen (white, tinted by SteamVR) and the pointer's strip. 512 x 128 and 8 x 128.
+void drawGrabBar(Canvas& c);
+void drawLaser(Canvas& c);
 
 }  // namespace ui
