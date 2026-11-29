@@ -11,6 +11,10 @@ namespace screen {
 
 namespace {
 bool yes(const std::string& v) { return v == "1" || v == "yes" || v == "true" || v == "on"; }
+// The overlay version's screen keys: the Frame places the window now, so these are dropped rather than kept.
+bool retired(const std::string& k) {
+  return k == "distance" || k == "width" || k == "height" || k == "curved" || k == "lights";
+}
 }  // namespace
 
 bool Settings::load(const std::string& path) {
@@ -31,6 +35,12 @@ bool Settings::load(const std::string& path) {
     else if (k == "sound") sound = yes(v);
     else if (k == "sharpen") sharpen = fx::sharpenFromKey(v.c_str());
     else if (k == "smooth") smooth = v == "on" ? 1 : (v == "low delay" ? 2 : 0);
+    else if (!retired(k) && !k.empty()) {
+      bool seen = false;
+      for (auto& o : others)
+        if (o.first == k) o.second = v, seen = true;
+      if (!seen) others.emplace_back(k, v);
+    }
   }
   if (sharpen < 0 || sharpen >= fx::kSharpenLevels) sharpen = fx::kSharpenDefault;
   return true;
@@ -48,6 +58,7 @@ bool Settings::save(const std::string& path) const {
     f << "sound = " << (sound ? "on" : "off") << "\n";
     f << "sharpen = " << fx::sharpenKey(sharpen) << "\n";
     f << "smooth = " << (smooth == 1 ? "on" : (smooth == 2 ? "low delay" : "off")) << "\n";
+    for (const auto& o : others) f << o.first << " = " << o.second << "\n";
     if (!f) return false;
   }
   return std::rename(tmp.c_str(), path.c_str()) == 0;

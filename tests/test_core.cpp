@@ -434,6 +434,25 @@ void testSettings() {
   fclose(f);
   screen::Settings y;
   check(y.load(path) && y.sharpen == fx::kSharpenDefault, "a sharpen level it doesn't know is Medium");
+  // Keys from another build or a newer version are written back as they were; the overlay version's screen keys go.
+  f = fopen(path.c_str(), "w");
+  fputs("stereo = side by side\nlights = 2\nsharpen = strong\n", f);
+  fclose(f);
+  screen::Settings x;
+  x.load(path);
+  x.sound = false;
+  check(x.save(path), "settings with a key from another build save");
+  std::string kept;
+  if (FILE* r = fopen(path.c_str(), "r")) {
+    char buf[1024];
+    size_t n = fread(buf, 1, sizeof buf - 1, r);
+    buf[n] = 0;
+    kept = buf;
+    fclose(r);
+  }
+  check(kept.find("stereo = side by side") != std::string::npos && kept.find("lights") == std::string::npos &&
+            kept.find("sharpen = strong") != std::string::npos && kept.find("sound = off") != std::string::npos,
+        "and keep it, drop the old screen keys, and still save their own");
   unlink(path.c_str());
 }
 
