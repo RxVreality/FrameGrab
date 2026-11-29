@@ -133,7 +133,7 @@ class PresentClock {
  private:
   pacing::SourceClock clock_;
   std::deque<double> gaps_;
-  double prev_ = 0, last_ = 0, nominal_ = 0;
+  double prev_ = 0, last_ = 0, nominal_ = 0, lastLog_ = 0;
   bool paced_ = false;
 };
 

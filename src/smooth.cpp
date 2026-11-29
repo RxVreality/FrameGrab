@@ -233,7 +233,7 @@ uint64_t Decoder::dropped() {
 
 void PresentClock::reset() {
   gaps_.clear();
-  prev_ = last_ = nominal_ = 0;
+  prev_ = last_ = nominal_ = lastLog_ = 0;
   paced_ = false;
 }
 
@@ -247,15 +247,21 @@ void PresentClock::add(double t) {
   }
   prev_ = t;
   if (gaps_.size() >= 5) {
-    std::vector<double> v(gaps_.begin(), gaps_.end());
-    std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
-    double med = v[v.size() / 2];
-    // Coming back at least 4 ms apart: waiting for refreshes (250 Hz at most). The beat is relearnt if it changes.
-    paced_ = med > 0.004;
-    if (paced_ && (nominal_ == 0 || std::fabs(med - nominal_) > 0.05 * nominal_)) {
-      nominal_ = med;
-      clock_.reset(med);
-      app::logf("smooth motion: the screen shows %.0f pictures a second", 1.0 / med);
+    // The average gap, not the middle one: some windows come back in an uneven rhythm (4 ms, 13 ms, 4 ms...), and
+    // the average is how often pictures really go out.
+    double mean = 0;
+    for (double g : gaps_) mean += g;
+    mean /= double(gaps_.size());
+    // Coming back at least 4 ms apart: waiting for refreshes (250 Hz at most). The beat is relearnt if it changes by
+    // more than a tenth, and said in the log at most every 10 s.
+    paced_ = mean > 0.004;
+    if (paced_ && (nominal_ == 0 || std::fabs(mean - nominal_) > 0.1 * nominal_)) {
+      nominal_ = mean;
+      clock_.reset(mean);
+      if (t - lastLog_ > 10) {
+        lastLog_ = t;
+        app::logf("smooth motion: the screen shows %.0f pictures a second", 1.0 / mean);
+      }
     }
   }
   last_ = paced_ ? clock_.add(t) : t;
