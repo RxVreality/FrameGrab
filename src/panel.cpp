@@ -122,7 +122,7 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
   rgb(c, kAccent);
   text(c, "FrameGrab", 48, 78, 46, true);
   rgb(c, kDim);
-  text(c, std::string("HDMI on your Frame  Â·  v") + app::kVersion, kW - 48.0, 78, 24, false, 1);
+  text(c, std::string("HDMI on your Frame  ·  v") + app::kVersion, kW - 48.0, 78, 24, false, 1);
 
   rounded(c, 40, 104, kW - 80.0, 176, 22);
   rgb(c, kCard);
@@ -142,7 +142,7 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
   buttons_.clear();
   const char* lights[] = {"Room view", "Lights dim", "Lights off"};
   char size[48], dist[48];
-  snprintf(size, sizeof size, "%.0fÂ° wide", screen::degreesWide(s));
+  snprintf(size, sizeof size, "%.0f° wide", screen::degreesWide(s));
   snprintf(dist, sizeof dist, "%.1f m away", s.distance);
   double y1 = 316, y2 = 446, y3 = 576, bh = 110, gap = 20, x0 = 40, full = kW - 80.0;
   double w5 = (full - 4 * gap) / 5, w4 = (full - 3 * gap) / 4;
@@ -185,7 +185,7 @@ void Panel::draw(Canvas& cv, const PanelState& st) {
   }
   // At the bottom, what the size is now.
   rgb(c, kDim);
-  text(c, std::string(size) + "   Â·   " + dist, kW / 2.0, kH - 22.0, 24, false, 0);
+  text(c, std::string(size) + "   ·   " + dist, kW / 2.0, kH - 22.0, 24, false, 0);
 }
 
 std::string Panel::hit(double x, double y) const {

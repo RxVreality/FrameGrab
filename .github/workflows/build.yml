@@ -50,6 +50,8 @@ jobs:
           mkdir -p build/out
           cp build/release-frame/*.tar.gz build/release-frame/*.sha256 build/out/ 2>/dev/null || true
           tar czf build/out/pictures.tar.gz -C build pictures frame-run 2>/dev/null || true
+          # Everything needed to run tests/test_frame_run.sh on a real headset, in /tmp, against the simulated SteamVR.
+          tar czf build/out/frame-test-kit.tar.gz dist tests/test_frame_run.sh
           for id in $(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.draft and .tag_name == "ci-latest") | .id'); do
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"
           done

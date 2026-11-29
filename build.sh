@@ -4,6 +4,11 @@
 #   sh build.sh notest   build only
 set -e
 cd "$(dirname "$0")"
+# The program's own source stays plain ASCII (use \u escapes): a Windows editor once turned its dots into mojibake.
+if LC_ALL=C grep -nP '[^\x00-\x7F]' src/*; then
+  echo "src/ has non-ASCII text (above). Use \u escapes." >&2
+  exit 1
+fi
 sh deps.sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build

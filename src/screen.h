@@ -16,7 +16,7 @@ constexpr float kPi = 3.14159265358979f;
 
 struct Settings {
   float distance = 2.2f;  // metres from the eyes to the middle of the screen
-  float width = 2.4f;     // metres; with 2.2 m that's about 57 degrees, a seat in the middle of a cinema
+  float width = 2.4f;     // metres; curved at 2.2 m that's about 62 degrees, a seat in the middle of a cinema
   float height = 0.0f;    // metres above (or below) eye level
   bool curved = true;
   int lights = 0;          // 0 = see the room, 1 = dim, 2 = dark

@@ -565,9 +565,12 @@ class App {
       case State::Live:
         st.live = true;
         st.headline = "Live: " + (d ? d->name : std::string("?"));
-        snprintf(b, sizeof b, "%s  Ãƒâ€šÃ‚Â·  %s", capture_.mode().text().c_str(), d ? cap::backendName(d->backend) : "");
+        // · is a middle dot. Escapes keep this file plain ASCII, so no editor can mangle it.
+        snprintf(b, sizeof b, "%s  ·  %s  ·  %s", capture_.mode().text().c_str(),
+                 d ? cap::backendName(d->backend) : "",
+                 d && d->backend != cap::Backend::Test ? audio_.status().c_str() : "no sound");
         st.detail = b;
-        snprintf(b, sizeof b, "%.0f fps on screen  Ãƒâ€šÃ‚Â·  %.0f ms inside FrameGrab  Ãƒâ€šÃ‚Â·  %.1f ms to unpack", stats_.fps,
+        snprintf(b, sizeof b, "%.0f fps on screen  ·  %.0f ms inside FrameGrab  ·  %.1f ms to unpack", stats_.fps,
                  stats_.delay, stats_.convert);
         st.hint = b;
         break;
