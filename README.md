@@ -20,7 +20,8 @@ is showing.
   appears), hold the trigger or grip, and carry it. While holding, the stick pushes it away or pulls it closer
   (up/down) and makes it bigger or smaller (right/left). It always stays upright and turns to face you.
 - **The rest is in the SteamVR dashboard** (FrameGrab's tab): Recenter, Curved/Flat, Lights (room view, dim, off),
-  Picture (smoothest / sharpest / sharpest at 30 fps), the source (your card or a test picture), Hide and Quit.
+  Sharpen (off, light, medium, strong), Picture (smoothest / sharpest / sharpest at 30 fps), the source (your card
+  or a test picture), Hide and Quit.
 
 Tried on a Steam Frame with a Warrky USB 3.0 card (MS2130 chip, `345f:2130`): over the Frame's USB 2 port it sends
 MJPEG at up to 1360x768 at 60 fps or 1920x1080 at 50, with sound.
