@@ -67,7 +67,7 @@ printf 'sharpen = off\n' > "$DATA/settings.txt"
 APPPID=$!
 PIDS="$PIDS $APPPID"
 for i in $(seq 1 100); do
-  grep -q 'window: ' "$LOG" 2>/dev/null && break
+  grep -q 'window: ' "$LOG" 2>/dev/null && grep -q 'GPU: ' "$LOG" 2>/dev/null && break
   sleep 0.2
 done
 expect "the window opens on the GPU" "grep -q 'window: 1920x1080' '$LOG'"
@@ -76,8 +76,8 @@ expect "and the GPU can sharpen" "grep -q 'sharpening ready' '$LOG'"
 # SDL can make more than one X window with the name, so any of them carrying the icon counts.
 icon_ok=no
 for w in $(xdotool search --name '^FrameGrab$' 2>/dev/null); do
-  xprop -id "$w" _NET_WM_ICON 2>/dev/null | grep -q 'Icon (256 x 256)' && icon_ok=yes
-  echo "window $w: $(xprop -id "$w" _NET_WM_ICON 2>&1 | head -1 | cut -c1-80)"
+  xprop -id "$w" 32c _NET_WM_ICON 2>/dev/null | grep -q '= 256, 256, ' && icon_ok=yes
+  echo "window $w: $(xprop -id "$w" 32c _NET_WM_ICON 2>&1 | head -1 | cut -c1-60)"
 done
 expect "the window carries FrameGrab's icon, 256x256" "grep -q 'window icon: 256x256' '$LOG' && [ $icon_ok = yes ]"
 
