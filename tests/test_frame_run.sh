@@ -85,13 +85,14 @@ click() {
 }
 # How strong the edges are where the test picture's bars and ramp meet the background (nothing moves there).
 edges() { convert "$OUT/$1.png" -crop 1400x130+260+590 +repage -colorspace gray -edge 1 -format "%[fx:mean]" info: 2>/dev/null; }
-# Rows in the panel (src/panel.cpp): 336 + i * 136 down to their middles, centred in the right half.
-# Picture, Sharpen, Picture from, Sound, Quit.
+# Rows in the panel (src/panel.cpp), centred in the right half. Six rows in a 1080-high window are 98 px tall and
+# 112 apart from 336 down: Picture, Sharpen, Picture from, Sound, Smooth motion, Quit.
 ROWX=1440
-PICTURE_Y=395
-SHARPEN_Y=531
-SOURCE_Y=667
-QUIT_Y=939
+PICTURE_Y=385
+SHARPEN_Y=497
+SOURCE_Y=610
+SMOOTH_Y=834
+QUIT_Y=947
 
 sleep 2
 shot 01-start
@@ -113,6 +114,14 @@ click $ROWX $PICTURE_Y
 sleep 2
 expect "Picture switches to 30 frames a second" "grep -q 'opening Test picture (test), 1920x1080 30 fps' '$LOG'"
 shot 04-picture-30
+
+# Smooth motion stays switched on from here. On a real GPU the checks below of the still bars and closing cleanly run
+# with it working; a software GPU (this build machine) could never keep up, so there it must say so and carry on
+# showing frames as they come. tests/test_motion.cpp checks its pictures on any GPU, the Frame's GPU its timing.
+click $ROWX $SMOOTH_Y
+sleep 4
+expect "Smooth motion starts, or says this GPU can't run it" "grep -q 'smooth motion: started (on)' '$LOG' && grep -qE 'smooth motion: ready for 1920x1080|smooth motion: can.t run: it needs a real GPU' '$LOG'"
+shot 04b-smooth
 
 click 400 500
 sleep 4  # long enough for the gear to fade too
@@ -145,7 +154,8 @@ code=$?
 expect "Quit closes it cleanly (exit $code)" "[ $code -eq 0 ]"
 n=$(sed -n 's/.*closing after \([0-9]*\) presents.*/\1/p' "$LOG" | tail -1)
 expect "it drew the picture as it came (${n:-0} presents)" "[ ${n:-0} -gt 150 ]"
-expect "the settings were saved" "grep -q 'test_picture = yes' '$DATA/settings.txt' && grep -q 'sharpen = medium' '$DATA/settings.txt'"
+expect "the settings were saved" "grep -q 'test_picture = yes' '$DATA/settings.txt' && grep -q 'smooth = on' '$DATA/settings.txt' && grep -q 'sharpen = medium' '$DATA/settings.txt'"
+expect "smooth motion gave up only for want of a real GPU" "! grep 'smooth motion: can.t run' '$LOG' | grep -qv 'real GPU'"
 cp "$LOG" "$OUT/framegrab.log"
 
 echo "--- a second copy while one runs"

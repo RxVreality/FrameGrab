@@ -12,18 +12,11 @@
 #include <string>
 
 #include "sharpen.h"
+#include "gpu_device.h"
 
 struct SDL_Window;
 
 namespace gpu {
-
-struct Device {  // for GPU steps that want FrameGrab's device
-  VkInstance instance = VK_NULL_HANDLE;
-  VkPhysicalDevice physical = VK_NULL_HANDLE;
-  VkDevice device = VK_NULL_HANDLE;
-  VkQueue queue = VK_NULL_HANDLE;
-  uint32_t family = 0;
-};
 
 class Renderer {
  public:
@@ -51,6 +44,12 @@ class Renderer {
   void setSharpen(fx::Sharpen s);
   bool canSharpen() const;
   double lastSharpenMs() const;  // GPU time of a recent sharpening, in ms; -1 if none yet or the GPU can't time it
+  // Instead of the uploaded video, draw this image (smooth motion's picture: same device, SHADER_READ_ONLY_OPTIMAL, its
+  // GPU work finished). VK_NULL_HANDLE goes back to the uploaded video.
+  void showImage(VkImageView view);
+  // Steady: one picture per refresh, each shown (FIFO), so present() waits for the next refresh and the pictures keep
+  // an even beat. Off: the newest picture wins at each refresh (MAILBOX, where the window has it), lowest delay.
+  void setSteady(bool on);
 
   // Draws and presents. Picks up a changed window size by itself.
   bool present();

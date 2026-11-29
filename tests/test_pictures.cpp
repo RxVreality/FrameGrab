@@ -83,11 +83,15 @@ int main(int argc, char** argv) {
     bool gear, open, live;
     const char *head, *detail, *hint, *source, *picture, *sound;
     const char* hover;
+    const char* smooth = "Off";
   } cases[] = {
       {"window-gear", true, false, true, "", "", "", "", "", "", "gear"},
       {"window-settings-live", true, true, true, "Live: MACROSILICON WARRKY USB 3.0", "1360x768 60 fps MJPEG  .  direct USB",
        "60 fps  .  9 ms inside FrameGrab  .  4.7 ms to unpack", "MACROSILICON WARRKY USB 3.0",
        "1360x768  .  60 fps  (smoothest)", "on (48 kHz, 2 channels)", "picture"},
+      {"window-settings-smooth", true, true, true, "Live: MACROSILICON WARRKY USB 3.0",
+       "1360x768 60 fps MJPEG  .  direct USB", "Smooth: 60 fps in, 120 out  .  31 ms behind  .  14% of the GPU",
+       "MACROSILICON WARRKY USB 3.0", "1360x768  .  60 fps  (smoothest)", "on (48 kHz, 2 channels)", "smooth", "On"},
       {"window-settings-searching", false, true, false, "No capture card found", "Plug it into the Frame's USB-C port.",
        "Or press Picture from, below, for the test picture.", "Looking for a capture card", "Best for the card",
        "On (the card's sound plays when there is one)", ""},
@@ -114,6 +118,8 @@ int main(int argc, char** argv) {
     st.soundLabel = k.sound;
     st.sharpenLabel = "Medium";
     st.sharpenOn = true;
+    st.smoothLabel = k.smooth;
+    st.smoothOn = std::string(k.smooth) != "Off";
     l.setHover(k.hover);
     l.draw(layer, st);
     over(pic, layer);

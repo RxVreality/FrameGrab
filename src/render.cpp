@@ -78,6 +78,8 @@ struct Renderer::Impl {
 
   Image video, layer, blank;
   bool haveVideo = false, layerOn = false;
+  VkImageView shown = VK_NULL_HANDLE;   // showImage(): drawn in place of the video
+  bool steady = false, mailboxOk = false;
 
   // Sharpening: r.video -> sharp (same size), which is then drawn instead of r.video.
   std::unique_ptr<SharpenPass> sharpen{new SharpenPass};  // a pointer: shutdown() resets Impl by assignment
@@ -250,10 +252,10 @@ struct Renderer::Impl {
       vkGetPhysicalDeviceSurfacePresentModesKHR(d.physical, surface, &m, nullptr);
       std::vector<VkPresentModeKHR> ms(m);
       vkGetPhysicalDeviceSurfacePresentModesKHR(d.physical, surface, &m, ms.data());
-      presentMode = VK_PRESENT_MODE_FIFO_KHR;
       for (auto pm : ms)
-        if (pm == VK_PRESENT_MODE_MAILBOX_KHR) presentMode = pm;
+        if (pm == VK_PRESENT_MODE_MAILBOX_KHR) mailboxOk = true;
     }
+    presentMode = mailboxOk && !steady ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
 
     VkSwapchainCreateInfoKHR sc{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     sc.surface = surface;
@@ -507,6 +509,14 @@ Renderer::~Renderer() {
 }
 
 const Device& Renderer::device() const { return p->d; }
+
+void Renderer::showImage(VkImageView view) { p->shown = view; }
+
+void Renderer::setSteady(bool on) {
+  if (on == p->steady) return;
+  p->steady = on;
+  if (p->mailboxOk) p->stale = true;  // a new swapchain with the other present mode, before the next present
+}
 uint32_t Renderer::width() const { return p->extent.width; }
 uint32_t Renderer::height() const { return p->extent.height; }
 const char* Renderer::presentModeName() const {
@@ -701,7 +711,8 @@ bool Renderer::present() {
     if (!r.makeImage(r.video, fr.vw, fr.vh)) return false;
   }
   // Sharpen when there's a new picture, or the setting changed since the last one was sharpened.
-  bool sharpOn = r.sharpenWant.on() && r.sharpen->ready() && (r.haveVideo || fr.videoPending);
+  // Not while smooth motion draws its own picture: it sharpens the card frames it's given instead (gpu::Motion).
+  bool sharpOn = r.sharpenWant.on() && r.sharpen->ready() && !r.shown && (r.haveVideo || fr.videoPending);
   bool sharpNow = sharpOn && (fr.videoPending || !Impl::same(r.sharpenDone, r.sharpenWant));
   if (sharpNow && !(r.sharp.img && r.sharp.w == r.video.w && r.sharp.h == r.video.h && r.sharpBind.ok())) {
     vkDeviceWaitIdle(r.d.device);
@@ -751,11 +762,11 @@ bool Renderer::present() {
   // The picture to draw: the sharpened one when it's up to date, the plain one otherwise (sampled in whatever layout
   // it was left in: SHADER_READ_ONLY after an upload, GENERAL after sharpening read it).
   bool useSharp = sharpOn && r.sharpenDone.on() && r.sharp.view;
-  const Image& shown = useSharp ? r.sharp : r.video;
+  const Image& drawn = useSharp ? r.sharp : r.video;
 
   VkDescriptorImageInfo img[2]{};
-  img[0] = {r.sampler, r.haveVideo ? shown.view : r.blank.view,
-            r.haveVideo ? shown.layout : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  img[0] = {r.sampler, r.shown ? r.shown : (r.haveVideo ? drawn.view : r.blank.view),
+            r.shown || !r.haveVideo ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : drawn.layout};
   bool layer = r.layerOn && r.layer.view;
   img[1] = {r.sampler, layer ? r.layer.view : r.blank.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
   VkWriteDescriptorSet wr[2]{};

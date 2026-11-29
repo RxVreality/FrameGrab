@@ -1,0 +1,122 @@
+#version 450
+// Draws one picture for the screen: a frame as it is, a picture between two frames, or a guess past the newest.
+//
+// Between frames A and B at moment t (0 = A, 1 = B), the pixel at X follows its motion v back to A at X - t v and on
+// to B at X + (1 - t) v, and mixes the two. Each 2x2 group of pixels picks its v from a few candidates (none at all,
+// the motion here, the four nearest blocks' motion) by which makes A and B agree best there. That keeps edges between
+// differently moving things clean and keeps a still score or map on a moving road still. Where nothing makes them
+// agree (something appearing from behind something else), it leans on whichever frame is nearer in time instead of
+// smearing both.
+layout(local_size_x = 8, local_size_y = 8) in;  // each thread draws 2x2 pixels
+layout(set = 0, binding = 0) uniform sampler2D picA;
+layout(set = 0, binding = 1) uniform sampler2D picB;
+layout(set = 0, binding = 2) uniform sampler2D lumA;   // half size
+layout(set = 0, binding = 3) uniform sampler2D lumB;
+layout(set = 0, binding = 4) uniform sampler2D lumA2;  // quarter size
+layout(set = 0, binding = 5) uniform sampler2D lumB2;
+layout(set = 0, binding = 6, rgba16f) uniform readonly image2D field;  // the pair's motion, from search + smooth
+layout(set = 0, binding = 8, rgba8) uniform writeonly image2D dst;
+layout(push_constant) uniform P {
+  vec2 full;        // the picture, pixels
+  vec2 blockPx;     // full-size pixels per block of `field`
+  float t;          // Between: 0..1. Ahead: how far past B, in A-to-B gaps.
+  int mode;         // 0 show A, 1 between, 2 ahead, 3 plain cross-fade (for tests), 4 the motion as colours (tests)
+  float e0, e1;     // where the best match is worse than e0 it starts leaning on the nearer frame, fully at e1
+  float zeroBias;   // extra cost of the spot's own motion over "didn't move" (ties stay still)
+  float cornerBias; // extra cost of a neighbouring block's motion over this spot's own
+  float aheadStill; // guessing ahead: extra cost of "didn't move" over the spot's own motion
+} pc;
+
+vec2 inv;
+ivec2 fn;
+
+vec2 fieldLoad(ivec2 i) { return imageLoad(field, clamp(i, ivec2(0), fn - 1)).xy; }
+
+// The motion at X, blended from the four nearest blocks, and those four.
+vec2 fieldAt(vec2 X, out vec2 c00, out vec2 c10, out vec2 c01, out vec2 c11) {
+  vec2 b = X / pc.blockPx - 0.5;
+  ivec2 i = ivec2(floor(b));
+  vec2 f = b - vec2(i);
+  c00 = fieldLoad(i);
+  c10 = fieldLoad(i + ivec2(1, 0));
+  c01 = fieldLoad(i + ivec2(0, 1));
+  c11 = fieldLoad(i + ivec2(1, 1));
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
+// How badly A at pa and B at pb disagree: the colours there (sampled on the corner between four pixels, so the
+// average of the group), and the brightness of the area around (half and quarter size), so one lucky pixel can't win.
+float disagree(vec2 pa, vec2 pb) {
+  vec2 a = pa * inv, b = pb * inv;
+  vec3 d = abs(textureLod(picA, a, 0.0).rgb - textureLod(picB, b, 0.0).rgb);
+  return (d.r + d.g + d.b) * (1.0 / 3.0) + 0.5 * abs(textureLod(lumA, a, 0.0).r - textureLod(lumB, b, 0.0).r) +
+         0.25 * abs(textureLod(lumA2, a, 0.0).r - textureLod(lumB2, b, 0.0).r);
+}
+
+void main() {
+  ivec2 q = ivec2(gl_GlobalInvocationID.xy) * 2;  // the group's top left pixel
+  ivec2 size = ivec2(pc.full);
+  if (q.x >= size.x || q.y >= size.y) return;
+  inv = 1.0 / pc.full;
+  ivec2 px[4] = ivec2[](q, q + ivec2(1, 0), q + ivec2(0, 1), q + ivec2(1, 1));
+
+  if (pc.mode == 0 || pc.mode == 3) {
+    for (int i = 0; i < 4; ++i) {
+      ivec2 p = min(px[i], size - 1);
+      vec4 c = texelFetch(picA, p, 0);  // exactly the frame
+      if (pc.mode == 3) c = mix(c, texelFetch(picB, p, 0), pc.t);
+      if (px[i].x < size.x && px[i].y < size.y) imageStore(dst, px[i], vec4(c.rgb, 1.0));
+    }
+    return;
+  }
+
+  fn = imageSize(field);
+  bool ahead = pc.mode == 2;
+  float t = pc.t;
+  vec2 X = vec2(q) + 1.0;  // the corner between the group's four pixels
+  // The field holds motion at the halfway moment. Where this spot was then: back along its path.
+  float back = ahead ? 0.5 + t : t - 0.5;
+  vec2 c00, c10, c01, c11;
+  vec2 v0 = fieldAt(X, c00, c10, c01, c11);
+  vec2 vm = fieldAt(X - back * v0, c00, c10, c01, c11);
+  // Between frames, ties stay still: where nothing tells the candidates apart (flat colour), nothing moves. Guessing
+  // ahead can't tell a flat area that moved from one that didn't (both frames agree either way), so there it follows
+  // the measured motion unless staying still is clearly better.
+  vec2 cand[6] = vec2[](vec2(0.0), vm, c00, c10, c01, c11);
+  float bias[6] = float[](ahead ? pc.aheadStill : 0.0, ahead ? 0.0 : pc.zeroBias, pc.cornerBias, pc.cornerBias,
+                          pc.cornerBias, pc.cornerBias);
+  vec2 best = vec2(0.0);
+  float bestCost = 1e30, bestRaw = 1.0;
+  for (int i = 0; i < 6; ++i) {
+    vec2 v = cand[i];
+    float e;
+    if (ahead) {
+      vec2 m = X - (0.5 + t) * v;
+      e = disagree(m - 0.5 * v, m + 0.5 * v);
+    } else {
+      e = disagree(X - t * v, X + (1.0 - t) * v);
+    }
+    if (e + bias[i] < bestCost) {
+      bestCost = e + bias[i];
+      bestRaw = e;
+      best = v;
+    }
+  }
+  bool still = best == vec2(0.0);
+  float k = smoothstep(pc.e0, pc.e1, bestRaw);
+  float w = mix(t, t < 0.5 ? 0.0 : 1.0, k);
+  for (int i = 0; i < 4; ++i) {
+    ivec2 p = min(px[i], size - 1);
+    vec2 Xi = vec2(p) + 0.5;
+    vec4 outc;
+    if (ahead) {
+      outc = still ? texelFetch(picB, p, 0) : textureLod(picB, (Xi - t * best) * inv, 0.0);
+    } else if (still) {
+      outc = mix(texelFetch(picA, p, 0), texelFetch(picB, p, 0), w);  // a still score panel comes out untouched
+    } else {
+      outc = mix(textureLod(picA, (Xi - t * best) * inv, 0.0), textureLod(picB, (Xi + (1.0 - t) * best) * inv, 0.0), w);
+    }
+    if (pc.mode == 4) outc = vec4(clamp(0.5 + best / 64.0, 0.0, 1.0), clamp(bestRaw * 8.0, 0.0, 1.0), 1.0);
+    if (px[i].x < size.x && px[i].y < size.y) imageStore(dst, px[i], vec4(outc.rgb, 1.0));
+  }
+}

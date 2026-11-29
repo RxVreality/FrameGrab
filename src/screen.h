@@ -11,6 +11,7 @@ struct Settings {
   bool testPicture = false;
   bool sound = true;
   int sharpen = 2;  // 0 Off .. 3 Strong (fx::sharpenFor); 2 = Medium, fx::kSharpenDefault
+  int smooth = 0;  // smooth motion: 0 off, 1 on, 2 on with low delay (guesses ahead instead of waiting)
 
   bool load(const std::string& path);
   bool save(const std::string& path) const;

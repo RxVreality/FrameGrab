@@ -148,8 +148,8 @@ void Layer::draw(Canvas& cv, const LayerState& st) {
     cairo_rectangle(c, x0, 0, 2 * s, H);
     cairo_fill(c);
 
-    // Rows under a fixed header, scrolled when they don't all fit.
-    double rowH = 118 * s, gap = 18 * s, top = 336 * s;
+    // Rows under a fixed header: as tall as fits (118 px at most, 96 at least), scrolled if even that doesn't fit.
+    double top = 336 * s, viewBottom = H - 70 * s;
     struct Row {
       const char *id, *caption;
       std::string label;
@@ -159,10 +159,13 @@ void Layer::draw(Canvas& cv, const LayerState& st) {
         {"sharpen", "Sharpen (press for the next level)", st.sharpenLabel, st.sharpenOn},
         {"source", "Picture from (press for next)", st.sourceLabel, false},
         {"sound", "Sound (press to turn on or off)", st.soundLabel, st.soundOn},
+        {"smooth", "Smooth motion (press to change)", st.smoothLabel, st.smoothOn},
         {"quit", "", "Quit FrameGrab", false},
     };
     int n = int(sizeof rows / sizeof rows[0]);
-    double contentBottom = top + n * (rowH + gap), viewBottom = H - 70 * s;
+    double gap = (n > 5 ? 14 : 18) * s;
+    double rowH = std::clamp((viewBottom - top) / n - gap, 96 * s, 118 * s);
+    double contentBottom = top + n * (rowH + gap);
     maxScroll_ = std::max(0.0, contentBottom - viewBottom);
     scroll_ = std::clamp(scroll_, 0.0, maxScroll_);
     cairo_save(c);
@@ -185,9 +188,9 @@ void Layer::draw(Canvas& cv, const LayerState& st) {
       cairo_stroke(c);
       if (!b.caption.empty()) {
         rgb(c, down ? kBg : kDim);
-        text(c, b.caption, b.x + 28 * s, b.y + 42 * s, 23 * s, false, -1, b.w - 56 * s);
+        text(c, b.caption, b.x + 28 * s, b.y + b.h * 0.36, 23 * s, false, -1, b.w - 56 * s);
         rgb(c, down ? kBg : kText);
-        text(c, b.label, b.x + 28 * s, b.y + 88 * s, 34 * s, true, -1, b.w - 56 * s);
+        text(c, b.label, b.x + 28 * s, b.y + b.h * 0.75, 34 * s, true, -1, b.w - 56 * s);
       } else {
         rgb(c, down ? kBg : kText);
         text(c, b.label, b.x + b.w / 2, b.y + b.h / 2 + 12 * s, 34 * s, true, 0, b.w - 24 * s);

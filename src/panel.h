@@ -41,9 +41,8 @@ struct LayerState {
   bool open = false;  // the settings panel is open
   bool live = false;  // a picture is coming in
   std::string headline, detail, hint;
-  std::string pictureLabel, sourceLabel, soundLabel, sharpenLabel;
-  bool soundOn = true;
-  bool sharpenOn = false;
+  std::string pictureLabel, sourceLabel, soundLabel, smoothLabel, sharpenLabel;
+  bool soundOn = true, smoothOn = false, sharpenOn = false;
 };
 
 class Layer {

@@ -1,6 +1,7 @@
 // The GPU sharpening (src/shaders/sharpen.glsl, run by gpu::SharpenPass) on whatever Vulkan device this machine has:
 // lavapipe on the build machine, the Adreno 750 on a Steam Frame. It checks both ways in (from the upload buffer, and
-// from an image for the smooth-motion path) give what the CPU copy gives, then times it at 1080p, and at 4K to show
+// from an image) give what the CPU copy gives, and that smooth motion's frames come out sharpened the same way (it
+// sharpens each card frame as it takes it onto the GPU). Then it times it at 1080p, and at 4K to show
 // what working on a 4K picture would cost. It needs no SteamVR and no capture card.
 //
 // Usage: test_sharpen [folder for pictures]
@@ -18,6 +19,7 @@
 
 #include "capture.h"
 #include "convert.h"
+#include "motion.h"
 #include "sharpen.h"
 #include "vksharpen.h"
 
@@ -317,7 +319,7 @@ int main(int argc, char** argv) {
 
   // ------------------------------------------------ the GPU gives what the CPU gives
   std::vector<uint8_t> cpu(bytes);
-  char line[256];
+  char line[512];
   for (int lv = 1; lv < fx::kSharpenLevels; ++lv) {
     fx::Sharpen s = fx::sharpenFor(lv);
     fx::sharpenCpu(pic.data(), cpu.data(), w, h, s);
@@ -354,6 +356,43 @@ int main(int argc, char** argv) {
     }
   }
   if (!dir.empty()) savePng(dir + "/gpu-sharpen-off.png", pic.data(), w, h);
+
+  // ------------------------------------------------ smooth motion's way in
+  // gpu::Motion sharpens each frame as push() takes it onto the GPU; drawing that frame as it is (Copy) shows it.
+  {
+    gpu::Device dev;
+    dev.instance = g.inst, dev.physical = g.pd, dev.device = g.dev, dev.queue = g.queue, dev.family = g.family;
+    gpu::Motion mo;
+    std::string err;
+    bool ok = mo.init(dev, w, h, &err);
+    check(ok, ("smooth motion sets up on this GPU" + (ok ? std::string() : ": " + err)).c_str());
+    auto pushAndShow = [&](fx::Sharpen sh, std::vector<uint8_t>* out) {
+      mo.setSharpen(sh);
+      size_t stride = 0;
+      uint8_t* dst = mo.staging(&stride);
+      for (uint32_t y = 0; y < h; ++y) memcpy(dst + y * stride, &pic[size_t(y) * w * 4], size_t(w) * 4);
+      gpu::Motion::Pair pr;
+      if (!mo.push(&pr, &err)) return false;
+      mo.keep();
+      VkImage img = mo.render(pr.slot, -1, gpu::Motion::Copy, 0, nullptr, &err);
+      return img && mo.readback(img, out->data(), &err);
+    };
+    std::vector<uint8_t> got(bytes);
+    for (int lv : {fx::kSharpenDefault, 0}) {
+      fx::Sharpen sh = fx::sharpenFor(lv);
+      fx::sharpenCpu(pic.data(), cpu.data(), w, h, sh);
+      bool ran = ok && pushAndShow(sh, &got);
+      int worst = 0;
+      size_t overOne = 0;
+      if (ran) compare(got.data(), cpu, &worst, &overOne);
+      snprintf(line, sizeof line, "smooth motion's frame with Sharpen %s matches the CPU (biggest difference %d, %zu off by more than 1)%s%s",
+               fx::sharpenName(lv), worst, overOne, ran ? "" : ": ", ran ? "" : err.c_str());
+      check(ran && worst <= 2 && overOne * 10000 < cpu.size(), line);
+      if (ran && lv > 0)
+        printf("     smooth motion's sharpening took %.2f ms on the GPU\n", mo.lastSharpenMs());
+    }
+    mo.shutdown();
+  }
 
   // ------------------------------------------------ how long it takes
   // finish() in FrameGrab waits for the GPU, so what matters is the whole submit-and-wait, with and without sharpening.

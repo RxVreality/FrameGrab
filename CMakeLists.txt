@@ -45,18 +45,32 @@ add_shader_file(present_vert present.vert)
 add_shader_file(present_frag present.frag)
 add_shader_file(sharpen_buf sharpen_buf.comp)
 add_shader_file(sharpen_img sharpen_img.comp)
+# Smooth motion (src/motion.cpp).
+add_shader_file(shrink_r16 shrink_r16.comp)
+add_shader_file(shrink_rgba16 shrink_rgba16.comp)
+add_shader_file(search search.comp)
+add_shader_file(search_shared search_shared.comp)
+add_shader_file(tidy tidy.comp)
+add_shader_file(inbetween inbetween.comp)
 get_property(SHADER_HEADERS GLOBAL PROPERTY FRAMEGRAB_SHADERS)
 add_custom_target(shaders DEPENDS ${SHADER_HEADERS})
 
 set(CORE_SRC src/app.cpp src/capture.cpp src/capture_usb.cpp src/capture_v4l2.cpp src/capture_test.cpp src/convert.cpp
-             src/uvc.cpp src/font.cpp src/settings.cpp src/panel.cpp src/sharpen.cpp)
+             src/uvc.cpp src/font.cpp src/settings.cpp src/panel.cpp src/sharpen.cpp src/pacing.cpp)
 add_library(core STATIC ${CORE_SRC})
 target_link_libraries(core PUBLIC ${DEPS}/lib/libturbojpeg.a ${DEPS}/lib/libusb-1.0.a ${CAIRO_LIBRARIES}
                       ${FREETYPE_LIBRARIES} Threads::Threads)
 
-add_executable(framegrab src/main.cpp src/render.cpp src/vksharpen.cpp src/audio.cpp)
+# GPU steps on the video, on their own so the tests can use them without a window: smooth motion
+# (src/motion.cpp) and sharpening (src/vksharpen.cpp), which smooth motion also uses on each card frame.
+add_library(motion STATIC src/motion.cpp src/vksharpen.cpp)
+target_include_directories(motion PRIVATE ${CMAKE_BINARY_DIR})  # "shaders/<stem>.h"
+add_dependencies(motion shaders)
+target_link_libraries(motion PUBLIC core ${VULKAN_LIBRARIES})
+
+add_executable(framegrab src/main.cpp src/render.cpp src/audio.cpp src/smooth.cpp)
 add_dependencies(framegrab shaders)
-target_link_libraries(framegrab PRIVATE core ${SDL2_LIBRARIES} ${VULKAN_LIBRARIES} ${CMAKE_DL_LIBS})
+target_link_libraries(framegrab PRIVATE core motion ${SDL2_LIBRARIES} ${VULKAN_LIBRARIES} ${CMAKE_DL_LIBS})
 add_custom_command(TARGET framegrab POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/third_party/fonts/Barlow ${CMAKE_SOURCE_DIR}/dist/fonts
   COMMAND $<TARGET_FILE:framegrab> --write-icon ${CMAKE_SOURCE_DIR}/dist/framegrab.png
@@ -67,12 +81,17 @@ add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core PRIVATE core)
 add_dependencies(test_core framegrab)  # fonts in dist/
 
+# Smooth motion against the truth, on this machine's GPU (a software one on the build machine).
+add_executable(test_motion tests/test_motion.cpp)
+target_link_libraries(test_motion PRIVATE core motion)
+add_dependencies(test_motion framegrab)
+
 add_executable(test_pictures tests/test_pictures.cpp)
 target_link_libraries(test_pictures PRIVATE core)
 add_dependencies(test_pictures framegrab)
 
 # The GPU sharpening on whatever Vulkan device is there (lavapipe on the build machine, the Adreno on a Frame): checks
 # it against the CPU's answer and times it. Runs on a Frame over SSH as it is (it's in frame-test-kit.tar.gz).
-add_executable(test_sharpen tests/test_sharpen.cpp src/vksharpen.cpp)
-target_link_libraries(test_sharpen PRIVATE core ${VULKAN_LIBRARIES})
+add_executable(test_sharpen tests/test_sharpen.cpp)
+target_link_libraries(test_sharpen PRIVATE core motion ${VULKAN_LIBRARIES})
 add_dependencies(test_sharpen framegrab shaders)

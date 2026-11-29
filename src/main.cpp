@@ -29,6 +29,7 @@
 #include "render.h"
 #include "screen.h"
 #include "sharpen.h"
+#include "smooth.h"
 
 using cap::Clock;
 using namespace std::chrono_literals;
@@ -336,24 +337,27 @@ class WindowApp {
 
     settingsPath_ = app::dataDir() + "/settings.txt";
     settings_.load(settingsPath_);
-    gpu_.setSharpen(fx::sharpenFor(settings_.sharpen));
+    applySharpen();
     conv_.setThreads(3);
     lastMouse_ = Clock::now();  // the gear shows for a few seconds at the start, so it can be found
     showCard();
 
     auto lastTick = Clock::now() - 1s, lastLog = Clock::now();
     while (running_) {
-      // Sleep until a frame comes in, but not long: the pointer and the window need answering too.
-      capture_.box().waitFor(dirty_ ? 0ms : 4ms);
+      // Sleep until a frame comes in, but not long: the pointer and the window need answering too. With smooth motion
+      // on, present() keeps the beat instead: it comes back once a refresh.
+      syncSmooth();
+      if (smoothOn_) smoothFrames();
+      else capture_.box().waitFor(dirty_ ? 0ms : 4ms);
       events();
-      showFrame();
+      if (!smoothOn_) showFrame();
       if (msSince(lastTick) > 250) {
         lastTick = Clock::now();
         capture_.tick();
         syncAudio();
         if (capture_.state() != State::Live) showCard();
       }
-      bool numbers = stats_.roll();
+      bool numbers = smoothOn_ ? rollSmooth() : stats_.roll();
       bool gear = msSince(lastMouse_) < 3000;
       if (gear != gearShown_) {
         gearShown_ = gear;
@@ -361,24 +365,39 @@ class WindowApp {
       }
       if (open_ && numbers) layerDirty_ = true;
       if (layerDirty_) drawLayer();
-      if (dirty_) {
+      if (smoothOn_) {
+        smoothPresent();
+      } else if (dirty_) {
         dirty_ = false;
         ++presents_;
         if (!gpu_.present() && ++badPresents_ % 60 == 1) app::logf("present failed");
       }
       if (numbers && capture_.state() == State::Live && msSince(lastLog) > 10000) {
         lastLog = Clock::now();
-        app::logf("live: %s, %.1f fps, %.0f ms inside FrameGrab, %.1f ms to unpack, %.0f KB a frame, %llu dropped; %s; "
-                  "sharpen %s (%.1f ms)",
-                  capture_.mode().text().c_str(), stats_.fps, stats_.delay, stats_.convert, stats_.kb,
-                  (unsigned long long)capture_.box().dropped(), audio_.status().c_str(),
-                  fx::sharpenName(settings_.sharpen), gpu_.lastSharpenMs());
+        if (smoothOn_) {
+          const smooth::Stats& m = smoothStats_;
+          app::logf("live, smooth motion %s: %s, %.1f fps in (%.1f different), %.1f pictures out at %.0f Hz, %.0f ms "
+                    "behind the card, GPU %.2f ms a frame + %.2f ms a picture (%.0f%%), %.1f ms to unpack, %llu held, "
+                    "%llu scene changes, %llu dropped; %s; sharpen %s (%.1f ms)",
+                    settings_.smooth == 2 ? "low delay" : "on", capture_.mode().text().c_str(), m.inFps, m.newFps,
+                    m.outFps, m.hz, m.behindMs, m.searchMs, m.drawMs, m.gpuShare() * 100, m.unpackMs,
+                    (unsigned long long)m.held, (unsigned long long)m.cuts, (unsigned long long)m.dropped,
+                    audio_.status().c_str(), fx::sharpenName(settings_.sharpen), sharpenMs());
+        } else {
+          app::logf("live: %s, %.1f fps, %.0f ms inside FrameGrab, %.1f ms to unpack, %.0f KB a frame, %llu dropped; %s; "
+                    "sharpen %s (%.1f ms)",
+                    capture_.mode().text().c_str(), stats_.fps, stats_.delay, stats_.convert, stats_.kb,
+                    (unsigned long long)capture_.box().dropped(), audio_.status().c_str(),
+                    fx::sharpenName(settings_.sharpen), sharpenMs());
+        }
       }
     }
     app::logf("closing after %llu presents", (unsigned long long)presents_);
+    decoder_.stop();
     capture_.close();
     audio_.stop();
     settings_.save(settingsPath_);
+    smoother_.release();  // its images are on the renderer's device
     gpu_.shutdown();
     SDL_DestroyWindow(win_);
     SDL_Quit();
@@ -474,17 +493,125 @@ class WindowApp {
     } else if (id == "sharpen") {
       settings_.sharpen = (settings_.sharpen + 1) % fx::kSharpenLevels;
       app::logf("sharpen: %s", fx::sharpenName(settings_.sharpen));
-      gpu_.setSharpen(fx::sharpenFor(settings_.sharpen));
+      applySharpen();
       dirty_ = true;  // show the change even when no new picture is coming
     } else if (id == "sound") {
       settings_.sound = !settings_.sound;
       audioFor_ = "?";  // makes syncAudio look again
       syncAudio();
+    } else if (id == "smooth") {
+      settings_.smooth = (settings_.smooth + 1) % 3;
+      smoothFailed_.clear();
+      app::logf("smooth motion: %s", settings_.smooth == 0 ? "off" : (settings_.smooth == 1 ? "on" : "low delay"));
     } else if (id == "quit") {
       running_ = false;
     }
     settings_.save(settingsPath_);
     layerDirty_ = true;
+  }
+
+  // ---------------------------------------------------------------- smooth motion
+
+  // On while a card is live and it's switched on; off for messages, a new card, or "off". While on, frames are unpacked
+  // on the decoder's thread, the window presents once a refresh, and each present draws smooth motion's picture.
+  void syncSmooth() {
+    bool want = settings_.smooth != 0 && capture_.state() == State::Live && smoothFailed_.empty();
+    if (want == smoothOn_) return;
+    smoothOn_ = want;
+    if (want) {
+      smoother_.restart();
+      clock_.reset();
+      smoothStats_ = smooth::Stats{};
+      smoothSince_ = Clock::now();
+      decoder_.start(&capture_.box());
+      gpu_.setSteady(true);
+      app::logf("smooth motion: started (%s)", settings_.smooth == 1 ? "on" : "low delay");
+    } else {
+      decoder_.stop();
+      gpu_.showImage(VK_NULL_HANDLE);
+      gpu_.setSteady(false);
+      app::logf("smooth motion: stopped");
+      dirty_ = true;
+    }
+    layerDirty_ = true;
+  }
+
+  // Unpacked frames to the GPU (smooth motion finds their motion there), oldest first.
+  void smoothFrames() {
+    uint32_t w = 0, h = 0;
+    if (decoder_.takeArrivals(&w, &h) > 0) {
+      capture_.gotFrame();
+      if (!shownCard_.empty()) {
+        shownCard_.clear();
+        layerDirty_ = true;
+      }
+    }
+    while (decoder_.take(&frame_)) {
+      std::string err;
+      bool ok = smoother_.feed(gpu_.device(), frame_.rgba.data(), frame_.w, frame_.h, frame_.arrived, frame_.fps, &err);
+      unpackSum_ += frame_.unpackMs;
+      ++unpackN_;
+      decoder_.giveBack(std::move(frame_));
+      frame_ = smooth::Decoder::Frame{};
+      if (!ok) {
+        smoothFailed_ = err.empty() ? "the GPU said no" : err;
+        app::logf("smooth motion: can't run: %s", smoothFailed_.c_str());
+        syncSmooth();  // back to showing frames as they come
+        return;
+      }
+    }
+  }
+
+  // One picture a refresh. present() waits for the refresh in steady mode; where it doesn't, keep the beat here.
+  void smoothPresent() {
+    double now = secsNow();
+    if (!clock_.paced() && lastPresent_ > 0) {
+      SDL_DisplayMode dm{};
+      int hz = SDL_GetWindowDisplayMode(win_, &dm) == 0 && dm.refresh_rate > 0 ? dm.refresh_rate : 60;
+      double wake = lastPresent_ + 1.0 / hz;
+      if (wake > now) std::this_thread::sleep_for(std::chrono::duration<double>(wake - now));
+    }
+    std::string err;
+    VkImage img = smoother_.picture(clock_.next(), clock_.period(), smooth::Mode(settings_.smooth),
+                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, &err);
+    if (img) gpu_.showImage(smoother_.motion().viewOf(img));
+    else if (!err.empty() && ++badFrames_ % 60 == 1) app::logf("smooth motion: picture not drawn: %s", err.c_str());
+    dirty_ = false;
+    ++presents_;
+    if (!gpu_.present() && ++badPresents_ % 60 == 1) app::logf("present failed");
+    lastPresent_ = secsNow();
+    clock_.add(lastPresent_);
+  }
+
+  bool rollSmooth() {
+    double s = std::chrono::duration<double>(Clock::now() - smoothSince_).count();
+    if (s < 1.0) return false;
+    smoother_.collect(&smoothStats_, s);
+    smoothStats_.hz = 1.0 / clock_.period();
+    smoothStats_.unpackMs = unpackN_ ? unpackSum_ / unpackN_ : 0;
+    smoothStats_.dropped = decoder_.dropped();
+    unpackSum_ = 0;
+    unpackN_ = 0;
+    smoothSince_ = Clock::now();
+    return true;
+  }
+
+  static double secsNow() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
+
+  // Sharpening runs in two places: the renderer sharpens each picture when frames are shown as they come, and smooth
+  // motion sharpens each card frame before it draws pictures between them.
+  void applySharpen() {
+    fx::Sharpen s = fx::sharpenFor(settings_.sharpen);
+    gpu_.setSharpen(s);
+    smoother_.motion().setSharpen(s);
+  }
+  double sharpenMs() { return smoothOn_ ? smoother_.motion().lastSharpenMs() : gpu_.lastSharpenMs(); }
+
+  std::string smoothLabel() const {
+    if (!smoothFailed_.empty()) return "Not available on this GPU";
+    if (settings_.smooth == 0) return "Off";
+    if (settings_.smooth == 1) return "On";
+    return "On, low delay";
   }
 
   // The card's sound follows the card: on for a real one (unless turned off), off for the test picture or none.
@@ -577,6 +704,8 @@ class WindowApp {
     st.soundOn = settings_.sound;
     st.sharpenOn = gpu_.canSharpen() && settings_.sharpen > 0;
     st.sharpenLabel = gpu_.canSharpen() ? fx::sharpenName(settings_.sharpen) : "Not on this GPU";
+    st.smoothLabel = smoothLabel();
+    st.smoothOn = settings_.smooth != 0 && smoothFailed_.empty();
     std::string snd = audio_.status();
     if (snd.rfind("Sound: ", 0) == 0) snd = snd.substr(7);
     st.soundLabel = !settings_.sound ? "Off" : (realCard ? snd : "On (the card's sound plays when there is one)");
@@ -588,11 +717,19 @@ class WindowApp {
         snprintf(b, sizeof b, "%s%s%s", capture_.mode().text().c_str(), app::kDot,
                  d ? cap::backendName(d->backend) : "");
         st.detail = b;
-        snprintf(b, sizeof b, "%.0f fps%s%.0f ms inside FrameGrab%s%.1f ms to unpack", stats_.fps, app::kDot,
-                 stats_.delay, app::kDot, stats_.convert);
+        if (smoothOn_) {
+          const smooth::Stats& m = smoothStats_;
+          snprintf(b, sizeof b, "Smooth: %.0f fps in, %.0f out%s%.0f ms behind%s%.0f%% of the GPU", m.newFps, m.outFps,
+                   app::kDot, m.behindMs, app::kDot, m.gpuShare() * 100);
+        } else if (!smoothFailed_.empty()) {
+          snprintf(b, sizeof b, "Smooth motion can't run: %s", smoothFailed_.c_str());
+        } else {
+          snprintf(b, sizeof b, "%.0f fps%s%.0f ms inside FrameGrab%s%.1f ms to unpack", stats_.fps, app::kDot,
+                   stats_.delay, app::kDot, stats_.convert);
+        }
         st.hint = b;
-        if (settings_.sharpen > 0 && gpu_.lastSharpenMs() >= 0) {
-          snprintf(b, sizeof b, "%s%.1f ms to sharpen", app::kDot, gpu_.lastSharpenMs());
+        if (settings_.sharpen > 0 && sharpenMs() >= 0) {
+          snprintf(b, sizeof b, "%s%.1f ms to sharpen", app::kDot, sharpenMs());
           st.hint += b;
         }
         break;
@@ -650,6 +787,18 @@ class WindowApp {
   bool running_ = true, dirty_ = true, layerDirty_ = true, open_ = false, gearShown_ = false;
   std::string pressed_, shownCard_;
   uint64_t badFrames_ = 0, presents_ = 0, badPresents_ = 0;
+
+  // Smooth motion.
+  smooth::Smoother smoother_;
+  smooth::Decoder decoder_;
+  smooth::Decoder::Frame frame_;
+  smooth::PresentClock clock_;
+  smooth::Stats smoothStats_;
+  std::string smoothFailed_;  // why the GPU can't do it, once it has said so
+  bool smoothOn_ = false;
+  double lastPresent_ = 0, unpackSum_ = 0;
+  int unpackN_ = 0;
+  Clock::time_point smoothSince_ = Clock::now();
 };
 
 // Only one FrameGrab at a time: two would fight over the capture card.

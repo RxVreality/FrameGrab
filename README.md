@@ -20,7 +20,8 @@ moving it, distance and curvature.
 
 - **Settings:** point a controller at the window and a gear appears top right. It opens a panel over the right half of
   the picture, so the game stays in view: Picture (smoothest / sharpest / sharpest at 30 fps), Picture from (your card
-  or a test picture), Sharpen (off, light, medium, strong), Sound, Quit. Press beside the panel to close it.
+  or a test picture), Sharpen (off, light, medium, strong), Sound, Smooth motion (see below), Quit. Press beside
+  the panel to close it.
 - **Smooth 60 fps:** the installer asks SteamVR to run FrameGrab at 120 Hz with motion smoothing off, so a 60 fps
   console shows every frame exactly twice.
 
@@ -42,6 +43,30 @@ MJPEG at up to 1360x768 at 60 fps or 1920x1080 at 50, with sound.
   the memory and GPU work. Even the Warrky's 1360x768 doesn't gain from it: simulated on a 78-degree screen, 768p
   sharpened keeps 68% of the fine detail of a perfect picture, 768p upscaled to 1080p and sharpened 67%, and the
   card's 1080p mode sharpened 96%. The card's own resolution is what counts.
+
+## Smooth motion
+
+A console sends 60 (or 50, or 30) frames a second, and the Frame shows FrameGrab at 120. Shown as they come, each frame
+is just repeated; at 50 or 30 fps the repeats are uneven, so anything moving judders. **Smooth motion** (in the
+settings) draws a new picture for every refresh instead, between the two frames around that moment, like a TV's motion
+smoothing or a VR runtime's frame generation: a 60 fps game becomes 120 different pictures a second.
+
+All of it runs on the Frame: its CPU unpacks each frame as before, and its GPU (Vulkan compute shaders in
+`src/shaders/`) finds how each 16x16 block moved, coarse to fine, then draws each in-between picture from the two frames.
+A still score or map stays still; at a scene change it switches instead of blending. A game at 30 fps on a 60 Hz signal
+sends every frame twice; the repeats are spotted, so the in-betweens span the real gap. While it's on, the window
+presents once a refresh, every picture shown (FIFO), rather than the newest picture winning.
+
+- **On**: needs the next frame before it can draw towards it, so the picture runs about one frame (17 ms) more behind
+  the console than with smooth motion off.
+- **On, low delay**: guesses a little past the newest frame instead of waiting for the next. No extra frame of delay,
+  but edges of things that change direction can wobble.
+- The settings panel shows what it's doing: frames in, pictures out, how far behind the card, and how much of the GPU
+  it takes. On the Frame's Adreno 750 a 1080p frame costs about 2 to 3.5 ms of GPU to search and 0.6 to 0.9 ms per
+  picture drawn; a 1360x768 card takes about half that.
+- Checked offline against the truth (`tests/test_motion.cpp`, on whatever GPU the machine has): in-between pictures of
+  a sliding camera, a flying object and a racing road are 8 to 17 dB closer to what a game at twice the rate would show
+  than repeating frames is. The timing (`src/pacing.cpp`) is checked in `tests/test_core.cpp`.
 
 ## Install (on the Frame, in Desktop Mode's Konsole, with Steam running)
 
