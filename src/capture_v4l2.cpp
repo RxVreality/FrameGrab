@@ -230,6 +230,14 @@ std::vector<DeviceInfo> listV4L2(std::vector<std::string>* problems) {
   while (dirent* e = readdir(d)) {
     std::string n = e->d_name;
     if (n.rfind("video", 0) != 0) continue;
+    // Only devices the USB video driver owns. The Frame has two dozen video nodes of its own (qcom-camss, the cameras
+    // tracking depends on, and the video decoder), and they must never be opened: decided from sysfs alone.
+    char link[512];
+    ssize_t ln = readlink(("/sys/class/video4linux/" + n + "/device/driver").c_str(), link, sizeof link - 1);
+    if (ln <= 0) continue;
+    link[ln] = 0;
+    const char* drv = strrchr(link, '/');
+    if (strcmp(drv ? drv + 1 : link, "uvcvideo") != 0) continue;
     std::string dev = "/dev/" + n;
     int fd = ::open(dev.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {

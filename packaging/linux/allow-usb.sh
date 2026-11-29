@@ -26,14 +26,14 @@ if [ "$(id -u)" -ne 0 ]; then
     echo "sudo isn't available here." >&2
     exit 1
   fi
-  if ! passwd -S "$(id -un)" 2>/dev/null | grep -q ' P '; then
-    echo "This needs your Frame's password, and none is set yet."
-    echo "Set one first by typing:  passwd"
-    echo "then run this again."
-    exit 1
+  echo "FrameGrab needs your Frame's password once, to let you use USB capture cards."
+  if sudo sh "$0" "$@"; then
+    exit 0
   fi
-  echo "FrameGrab needs your password once, to let you use USB capture cards."
-  exec sudo sh "$0" "$@"
+  echo
+  echo "That didn't work. If you've never set a password on this Frame, set one by typing:  passwd"
+  echo "then run this again:  sh $0"
+  exit 1
 fi
 
 if [ "${1:-}" = --remove ]; then
