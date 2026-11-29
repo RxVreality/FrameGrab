@@ -415,6 +415,7 @@ void runScene(gpu::Motion& m, const Scene& sc, const std::string& dir) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  setvbuf(stdout, nullptr, _IONBF, 0);  // if a GPU driver crashes, what was printed so far still shows
   std::string dir, film;
   gpu::Motion::Tuning want;
   for (int i = 1; i < argc; ++i) {

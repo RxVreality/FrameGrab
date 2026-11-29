@@ -16,4 +16,9 @@ cmake --build build
 dist/test_core
 mkdir -p build/pictures
 dist/test_pictures build/pictures
-dist/test_motion build/pictures
+# On the GPU (a software one on the build machine). Under gdb where it's there, so a driver crash leaves a backtrace.
+if command -v gdb >/dev/null 2>&1; then
+  gdb -q -batch -return-child-result -ex run -ex bt --args dist/test_motion build/pictures
+else
+  dist/test_motion build/pictures
+fi
