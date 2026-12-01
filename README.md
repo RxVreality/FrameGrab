@@ -8,8 +8,8 @@ Meta's HDMI Link on a Quest. Other consoles, cameras or a PC should work the sam
   <img src="docs/settings.png" width="32%" alt="FrameGrab's settings panel: Picture, Sharpen, Picture from, Sound, Smooth motion">
 </p>
 
-*Left: recorded in my Frame with Smooth motion on, played back at 50 fps (a GIF can't go faster than that; in my
-headset it runs at 90). Right: the settings, from the gear at the top right of the window, with the numbers from that
+*Left: recorded in my Frame with Smooth motion on, played back at 50 fps (a GIF can't go faster than that; in my headset
+it normally runs at 120). Right: the settings, from the gear at the top right of the window, with the numbers from that
 run.*
 
 **Status: early, and only tested on my own setup.** I play my Switch 2 through it on my own Frame, with sound, smooth
@@ -48,8 +48,8 @@ moving it, distance and curvature.
   if you have more than one), Sharpen (off, light, medium, strong), Sound, Smooth motion (see below), Quit. Press beside
   the panel to close it.
 - **Refresh rate:** the installer asks SteamVR to run FrameGrab at 120 Hz with motion smoothing off, so a 60 fps
-  console would show every frame exactly twice. On my Frame that request doesn't take effect yet: it runs at 90 Hz,
-  where 60 fps can't divide evenly, which is one more reason to turn Smooth motion on.
+  console shows every frame exactly twice. That's what my Frame runs it at; now and then SteamVR drops it to 90 Hz
+  for a while, where 60 fps can't divide evenly, and Smooth motion covers that too.
 
 With my Warrky card, over the Frame's USB 2 port, the picture arrives as MJPEG at up to 1360x768 at 60 fps or
 1920x1080 at 50, with sound.
@@ -72,10 +72,11 @@ With my Warrky card, over the Frame's USB 2 port, the picture arrives as MJPEG a
 
 ## Smooth motion
 
-A console sends 60 (or 50, or 30) frames a second, and the Frame refreshes faster than that (90 times a second on mine).
-Shown as they come, frames are just repeated, and unevenly, so anything moving judders. **Smooth motion** (in the
-settings) draws a new picture for every refresh instead, between the two frames around that moment, like a TV's motion
-smoothing or a VR runtime's frame generation: a 60 fps game becomes 90 different pictures a second at 90 Hz (120 at 120 Hz).
+A console sends 60 (or 50, or 30) frames a second, and the Frame refreshes faster than that (120 times a second on
+mine). Shown as they come, each frame is just repeated; at 50 or 30 fps (or at 90 Hz) the repeats are uneven, so
+anything moving judders. **Smooth motion** (in the settings) draws a new picture for every refresh instead, between the
+two frames around that moment, like a TV's motion smoothing or a VR runtime's frame generation: a 60 fps game becomes
+120 different pictures a second at 120 Hz (90 at 90 Hz).
 
 All of it runs on the Frame: its CPU unpacks each frame as before, and its GPU (Vulkan compute shaders in
 `src/shaders/`) finds how each 16x16 block moved, coarse to fine, then draws each in-between picture from the two frames.
